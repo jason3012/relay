@@ -195,15 +195,20 @@ func (r *runner) latency() error {
 }
 
 func (r *runner) isolation() error {
-	const customers, broken = 50, 10
-	r.result.Setup = "100 events a second for 30 seconds, for 50 customers with 2 endpoints each, twice. " +
-		"The second time, 10 customers' endpoints are broken: half answer 500 and half never answer. " +
-		"Only the 40 healthy customers are measured. 2 workers."
-	for _, round := range []string{"All endpoints healthy", "20% of endpoints broken"} {
+	const customers, broken, pairs = 50, 10, 3
+	r.result.Setup = "100 events a second for 30 seconds, for 50 customers with 2 endpoints each. " +
+		"In every second round, 10 customers' endpoints are broken: half answer 500 and half never answer. " +
+		"Only the 40 healthy customers are measured. 2 workers. " +
+		"Each number is the median of 3 rounds, with the lowest and highest in brackets, " +
+		"because one short stall of a shared computer can decide the slowest 1% of a round."
+	names := []string{"All endpoints healthy", "20% of endpoints broken"}
+	rounds := map[string][]*Stats{}
+	for i := range 2 * pairs {
+		name := names[i%2]
 		if err := r.configure(customers, 20, "worker.minReplicas=2", "worker.maxReplicas=2"); err != nil {
 			return err
 		}
-		if round != "All endpoints healthy" {
+		if name != names[0] {
 			if err := r.mode(0, broken/2, down, "10 endpoints answer 500"); err != nil {
 				return err
 			}
@@ -218,8 +223,11 @@ func (r *runner) isolation() error {
 		if err != nil {
 			return err
 		}
-		r.result.Stats[round] = s
-		r.latencyRows(round+": ", s)
+		rounds[name] = append(rounds[name], s)
+		r.result.Stats[fmt.Sprintf("%s, round %d", name, len(rounds[name]))] = s
+	}
+	for _, name := range names {
+		r.latencyRows(name+": ", rounds[name]...)
 	}
 	return nil
 }
@@ -264,9 +272,18 @@ func (r *runner) autoscaling() error {
 	return nil
 }
 
-func (r *runner) latencyRows(prefix string, s *Stats) {
+func (r *runner) latencyRows(prefix string, rounds ...*Stats) {
 	for _, q := range []struct{ key, name string }{{"p50", "half are faster than"}, {"p95", "95% are faster than"}, {"p99", "99% are faster than"}} {
-		r.row(prefix+q.name, "%.0f ms", s.LatencyMillis[q.key])
+		var millis []float64
+		for _, s := range rounds {
+			millis = append(millis, s.LatencyMillis[q.key])
+		}
+		slices.Sort(millis)
+		text := fmt.Sprintf("%.0f ms", millis[len(millis)/2])
+		if len(millis) > 1 {
+			text += fmt.Sprintf(" (%.0f to %.0f)", millis[0], millis[len(millis)-1])
+		}
+		r.row(prefix+q.name, "%s", text)
 	}
 }
 
@@ -333,7 +350,13 @@ func (r *runner) kill(process string, most int) error {
 	if err != nil {
 		return fmt.Errorf("kill %s: %w: %s", process, err, out)
 	}
-	r.note(fmt.Sprintf("kill %s (%s processes)", process, strings.TrimSpace(string(out))))
+	count := strings.TrimSpace(string(out))
+	if count == "1" {
+		count += " process"
+	} else {
+		count += " processes"
+	}
+	r.note(fmt.Sprintf("kill %s (%s)", process, count))
 	return nil
 }
 
@@ -432,14 +455,17 @@ func computer() string {
 	if cpu == "" {
 		cpu = runtime.GOARCH
 	}
-	text := fmt.Sprintf("%s, Docker with %s", cpu, output("docker", "info", "--format", "{{.NCPU}} CPUs and {{.MemTotal}} bytes of memory"))
+	var cpus int
+	var memory float64
+	fmt.Sscan(output("docker", "info", "--format", "{{.NCPU}} {{.MemTotal}}"), &cpus, &memory)
+	text := fmt.Sprintf("%s, Docker with %d CPUs and %.1f GB of memory", cpu, cpus, memory/1e9)
 	others := 0
 	for _, name := range strings.Fields(output("docker", "ps", "--format", "{{.Names}}")) {
 		if name != "relay-control-plane" {
 			others++
 		}
 	}
-	return fmt.Sprintf("%s, %d unrelated containers running", text, others)
+	return fmt.Sprintf("%s, %d other containers running", text, others)
 }
 
 func thousands(n int) string {
