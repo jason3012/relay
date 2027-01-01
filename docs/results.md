@@ -82,12 +82,11 @@ What happened:
 
 ## Autoscaling speed
 
-40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each.
+80,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each. Each number is the median of 3 rounds, with the lowest and highest in brackets.
 
 | | |
 |---|---|
-| Burst to 6 workers ready | 16 s |
-| Burst to 8 workers ready | 31 s |
-| Last delivery to 1 worker | 48 s |
+| From the burst to 8 workers ready | 30 s (16 to 36) |
+| From the last delivery to 1 worker | 57 s (45 to 69) |
 
-2027-01-01 21:46 UTC, commit 876134f. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running.
+2027-01-01 23:26 UTC, commit ec10f47. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running.

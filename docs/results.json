@@ -1,45 +1,81 @@
 {
   "autoscaling": {
-    "ran": "2027-01-01T21:46:20Z",
-    "commit": "876134f",
-    "setup": "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each.",
+    "ran": "2027-01-01T23:26:36Z",
+    "commit": "ec10f47",
+    "setup": "80,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each. Each number is the median of 3 rounds, with the lowest and highest in brackets.",
     "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running",
     "events": [
-      "43 s: every delivery is accounted for"
+      "102 s: every delivery is accounted for",
+      "77 s: every delivery is accounted for",
+      "74 s: every delivery is accounted for"
     ],
     "rows": [
       [
-        "Burst to 6 workers ready",
-        "16 s"
+        "From the burst to 8 workers ready",
+        "30 s (16 to 36)"
       ],
       [
-        "Burst to 8 workers ready",
-        "31 s"
-      ],
-      [
-        "Last delivery to 1 worker",
-        "48 s"
+        "From the last delivery to 1 worker",
+        "57 s (45 to 69)"
       ]
     ],
     "stats": {
-      "all": {
+      "round 1": {
         "sending": false,
-        "confirmed": 40000,
+        "confirmed": 80000,
         "send_retries": 0,
-        "expected": 80000,
-        "delivered": 80000,
+        "expected": 160000,
+        "delivered": 160000,
         "duplicates": 0,
         "failed": 0,
         "outstanding": 0,
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 35577.458,
-          "p50": 24453.008,
-          "p95": 34648.515,
-          "p99": 35240.078
+          "max": 69576.469,
+          "p50": 50481.442,
+          "p95": 67627.859,
+          "p99": 68921.364
         },
-        "per_second": 1915
+        "per_second": 1637
+      },
+      "round 2": {
+        "sending": false,
+        "confirmed": 80000,
+        "send_retries": 0,
+        "expected": 160000,
+        "delivered": 160000,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 51359.188,
+          "p50": 36930.078,
+          "p95": 50103.806,
+          "p99": 50813.653
+        },
+        "per_second": 2720
+      },
+      "round 3": {
+        "sending": false,
+        "confirmed": 80000,
+        "send_retries": 0,
+        "expected": 160000,
+        "delivered": 160000,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 53009.033,
+          "p50": 35260.896,
+          "p95": 52073.861,
+          "p99": 52463.217
+        },
+        "per_second": 2636
       }
     }
   },
