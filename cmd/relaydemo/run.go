@@ -36,6 +36,8 @@ type Result struct {
 	Events   []string          `json:"events,omitempty"` // what happened, in order
 	Rows     [][2]string       `json:"rows"`
 	Stats    map[string]*Stats `json:"stats"`
+	// Busy is what each round kept busy, where that was measured.
+	Busy map[string]map[string]float64 `json:"busy,omitempty"`
 }
 
 type scenario struct {
@@ -203,8 +205,12 @@ func (r *runner) throughput() error {
 	r.result.Setup = "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. " +
 		"Endpoints answer within 20 ms. 4 workers. " +
 		"Each number is the median of 3 rounds, with the lowest and highest in brackets. " +
-		"The other rows show what was busy and what was waiting during the rounds."
-	var perSecond, cpus, postgres, scheduler, pickup, slots, queued []float64
+		"The other rows show what was busy and what was waiting during the rounds. " +
+		"Postgres counts its empty tables just before each round, which is the worst case for its query plans."
+	var perSecond, cpus, postgres, scheduler, slots, queued []float64
+	steps := []string{"receive", "claim", "delete"}
+	pickup := map[string][]float64{}
+	r.result.Busy = map[string]map[string]float64{}
 	for i := range rounds {
 		if err := r.configure(100, 20, "worker.minReplicas=4", "worker.maxReplicas=4"); err != nil {
 			return err
@@ -237,16 +243,24 @@ func (r *runner) throughput() error {
 		}
 		// The middle half only: before the burst, a worker's pickup includes
 		// waiting for the first message.
-		picking, err := prometheus(fmt.Sprintf("sum(rate(relay_worker_pickup_seconds_sum[%.0fs] offset %.0fs))", took/2, took/4+time.Since(after.at).Seconds()))
-		if err != nil {
-			return err
+		name := fmt.Sprintf("round %d", i+1)
+		busy := map[string]float64{}
+		for _, step := range steps {
+			share, err := prometheus(fmt.Sprintf(`sum(rate(relay_worker_pickup_seconds_sum{step=%q}[%.0fs] offset %.0fs))`, step, took/2, took/4+time.Since(after.at).Seconds()))
+			if err != nil {
+				return err
+			}
+			busy["pickup_"+step+"_percent"] = 100 * share / workers
+			pickup[step] = append(pickup[step], 100*share/workers)
 		}
-		r.result.Stats[fmt.Sprintf("round %d", i+1)] = s
+		busy["cpus"] = (after.cpus - before.cpus) / took
+		busy["postgres_cpus"] = (after.postgres - before.postgres) / took
+		r.result.Busy[name] = busy
+		r.result.Stats[name] = s
 		perSecond = append(perSecond, s.PerSecond)
-		cpus = append(cpus, (after.cpus-before.cpus)/took)
-		postgres = append(postgres, (after.postgres-before.postgres)/took)
+		cpus = append(cpus, busy["cpus"])
+		postgres = append(postgres, busy["postgres_cpus"])
 		scheduler = append(scheduler, (after.scheduler-before.scheduler)/took)
-		pickup = append(pickup, 100*picking/workers)
 		slots = append(slots, 100*sending/(workers*perWorker))
 		queued = append(queued, inQueue)
 	}
@@ -255,7 +269,9 @@ func (r *runner) throughput() error {
 	r.row("CPUs in use, Postgres", "%s", spread(postgres, "%.1f", ""))
 	r.row("Schedulers working, of 2", "%s", spread(scheduler, "%.1f", ""))
 	r.row("Messages waiting in the queue, of at most 1,000", "%s", spread(queued, "%.0f", ""))
-	r.row("Time each worker spent picking up messages, mid-round", "%s", spread(pickup, "%.0f", "%"))
+	for i, what := range []string{"receiving messages from the queue", "claiming deliveries in Postgres", "deleting messages from the queue"} {
+		r.row("Time each worker spent "+what+", mid-round", "%s", spread(pickup[steps[i]], "%.0f", "%"))
+	}
 	r.row("Worker slots in use", "%s", spread(slots, "%.0f", "%"))
 	return nil
 }
@@ -450,7 +466,9 @@ func (r *runner) configure(customers, answerMillis int, settings ...string) erro
 	if err := command("helm", args...); err != nil {
 		return err
 	}
-	if err := command("kubectl", "exec", "postgres-0", "--", "psql", "-U", "relay", "-qc", "TRUNCATE customers CASCADE"); err != nil {
+	// ANALYZE makes Postgres believe the tables are empty just before a burst,
+	// which is the worst case for its query plans. Without it, chance decides.
+	if err := command("kubectl", "exec", "postgres-0", "--", "psql", "-U", "relay", "-qc", "TRUNCATE customers CASCADE", "-c", "ANALYZE"); err != nil {
 		return err
 	}
 	for _, s := range settings {

@@ -18,3 +18,8 @@
 
 - It found that a closed terminal could still leave the private-address exception on, and that "not Postgres" was not proved. Both are corrected.
 - Order: the slow throughput rounds (#15), then many slow endpoints (#14), then picking up several batches (#16), each on its own. An unexplained slowdown would make the measurements for #14 unreliable.
+
+## [2027-01-01] ingest | Cause of the slow throughput rounds (#15)
+
+- Postgres counted empty tables just before a burst. It now checks every 5 seconds, and every measurement starts from that worst case.
+- Pickup time is now split into receiving, claiming and deleting.

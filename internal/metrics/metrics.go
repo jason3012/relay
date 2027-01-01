@@ -40,11 +40,11 @@ var (
 		Help: "Requests this worker has in progress.",
 	})
 
-	PickupSeconds = promauto.NewHistogram(prometheus.HistogramOpts{
+	PickupSeconds = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "relay_worker_pickup_seconds",
-		Help:    "How long a worker took to receive, claim and delete one batch of messages.",
+		Help:    "How long each step of picking up one batch of messages took.",
 		Buckets: []float64{.0025, .005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5},
-	})
+	}, []string{"step"})
 
 	RoundSeconds = promauto.NewHistogram(prometheus.HistogramOpts{
 		Name:    "relay_scheduler_round_seconds",
