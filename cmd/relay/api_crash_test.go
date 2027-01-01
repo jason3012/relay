@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // Kills the API in the middle of a burst, several times. Every event it
@@ -63,5 +65,22 @@ func TestKilledAPILosesNoConfirmedEvent(t *testing.T) {
 	}
 	if lost > 0 {
 		t.Errorf("%d of %d confirmed events are missing or have no delivery", lost, len(confirmed))
+	}
+
+	// An unconfirmed event may be saved, but never without its delivery. The
+	// application would resend it, be told it is a duplicate, and nobody would
+	// ever deliver it.
+	conn, err := pgx.Connect(t.Context(), r.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	var halfSaved int
+	err = conn.QueryRow(t.Context(), `SELECT count(*) FROM events WHERE id NOT IN (SELECT event_id FROM deliveries)`).Scan(&halfSaved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if halfSaved > 0 {
+		t.Errorf("%d events were saved without their delivery", halfSaved)
 	}
 }

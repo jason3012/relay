@@ -23,7 +23,7 @@ import (
 const maxBodyBytes = 256 << 10
 
 var (
-	idPattern        = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	idPattern        = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$`)
 	keyPattern       = regexp.MustCompile(`^[\x21-\x7e]{1,255}$`)
 	eventTypePattern = regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$`)
 )
@@ -38,11 +38,11 @@ func New(s *store.Store, apiKey string, guard netguard.Guard, log *slog.Logger) 
 	srv := &server{store: s, guard: guard, log: log}
 
 	v1 := http.NewServeMux()
-	v1.HandleFunc("PUT /v1/customers/{customer}", srv.putCustomer)
-	v1.HandleFunc("POST /v1/customers/{customer}/endpoints", srv.createEndpoint)
-	v1.HandleFunc("GET /v1/customers/{customer}/endpoints", srv.listEndpoints)
-	v1.HandleFunc("POST /v1/customers/{customer}/events", srv.createEvent)
-	v1.HandleFunc("GET /v1/customers/{customer}/events/{event}", srv.getEvent)
+	v1.HandleFunc("PUT /v1/customers/{customer}", checkIDs(srv.putCustomer))
+	v1.HandleFunc("POST /v1/customers/{customer}/endpoints", checkIDs(srv.createEndpoint))
+	v1.HandleFunc("GET /v1/customers/{customer}/endpoints", checkIDs(srv.listEndpoints))
+	v1.HandleFunc("POST /v1/customers/{customer}/events", checkIDs(srv.createEvent))
+	v1.HandleFunc("GET /v1/customers/{customer}/events/{event}", checkIDs(srv.getEvent))
 
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", requireKey(apiKey, v1))
@@ -69,6 +69,20 @@ func requireKey(apiKey string, next http.Handler) http.Handler {
 	})
 }
 
+// checkIDs rejects IDs that could never exist. Postgres refuses some bytes, and
+// the application would be told to keep retrying.
+func checkIDs(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		for _, name := range []string{"customer", "event"} {
+			if id := r.PathValue(name); id != "" && !idPattern.MatchString(id) {
+				writeError(w, http.StatusBadRequest, name+" ID must be 1 to 64 letters, digits, dots, dashes or underscores, and not start with a dot")
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
 func (s *server) putCustomer(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("customer")
 	var body struct {
@@ -77,11 +91,7 @@ func (s *server) putCustomer(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	switch {
-	case !idPattern.MatchString(id):
-		writeError(w, http.StatusBadRequest, "customer ID must be 1 to 64 letters, digits, dots, dashes or underscores")
-		return
-	case body.Name == "" || len(body.Name) > 255 || strings.ContainsRune(body.Name, 0):
+	if body.Name == "" || len(body.Name) > 255 || strings.ContainsRune(body.Name, 0) {
 		writeError(w, http.StatusBadRequest, "name must be 1 to 255 bytes with no null characters")
 		return
 	}
