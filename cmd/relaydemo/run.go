@@ -77,7 +77,7 @@ func run(names []string) (err error) {
 		}
 	}
 	stopped := make(chan os.Signal, 1)
-	signal.Notify(stopped, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(stopped, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	finished, halted := make(chan error, 1), false
 	go func() { finished <- runAll(names) }()
 	select {
