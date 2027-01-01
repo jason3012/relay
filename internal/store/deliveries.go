@@ -36,8 +36,11 @@ type Rules struct {
 
 // Claim is a delivery that this worker alone may send until its lease ends.
 type Claim struct {
-	DeliveryID   int64
-	AttemptID    int64
+	DeliveryID int64
+	AttemptID  int64
+	// StartedAt identifies the attempt together with its ID. A Postgres crash
+	// can forget the latest attempt, and then its ID is given out again.
+	StartedAt    time.Time
 	AttemptsUsed int
 	EndpointID   string
 	// Test means the endpoint is paused and this finds out if it recovered.
@@ -208,13 +211,13 @@ func (s *Store) Claim(ctx context.Context, ids []int64, lease time.Duration) ([]
 			ORDER BY d.id FOR UPDATE OF d
 		), started AS (
 			INSERT INTO attempts (delivery_id, is_test) SELECT id, is_test FROM claimed
-			RETURNING id, delivery_id, is_test
+			RETURNING id, delivery_id, is_test, started_at
 		)
 		UPDATE deliveries d
 		SET state = 'sending', due_at = now() + $2, attempts_used = attempts_used + 1, attempt_id = started.id
 		FROM started, endpoints, events
 		WHERE d.id = started.delivery_id AND endpoints.id = d.endpoint_id AND events.id = d.event_id
-		RETURNING d.id, started.id, d.attempts_used, endpoints.id, started.is_test, endpoints.url, endpoints.secret,
+		RETURNING d.id, started.id, started.started_at, d.attempts_used, endpoints.id, started.is_test, endpoints.url, endpoints.secret,
 			events.id, events.type, events.data, events.created_at`, ids, lease).Query(func(rows pgx.Rows) error {
 		var err error
 		claims, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Claim])
@@ -225,23 +228,22 @@ func (s *Store) Claim(ctx context.Context, ids []int64, lease time.Duration) ([]
 }
 
 // Finish records an attempt's result and decides what happens to its delivery
-// and endpoint. It does nothing if the lease ended and the attempt was already
-// given up on.
-func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) error {
+// and endpoint. recorded is false, and nothing changes, if the attempt was
+// already given up on.
+func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) (recorded bool, err error) {
 	next := afterAttempt(c.AttemptsUsed, c.Test, r, rules)
 	if r.Outcome == Unknown {
 		// The worker stopped. That says nothing about the endpoint.
-		_, err := finish(ctx, s.pool, c, r, next, false)
-		return err
+		return finish(ctx, s.pool, c, r, next, false)
 	}
 	if r.Outcome == Succeeded {
 		// Most attempts succeed on a healthy endpoint, whose row then needs no
 		// change. Skipping its lock keeps busy endpoints fast.
 		if done, err := finish(ctx, s.pool, c, r, next, true); done || err != nil {
-			return err
+			return done, err
 		}
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Everything locks the endpoint before its deliveries, which rules out
 		// deadlocks. NO KEY keeps it from blocking intake, whose new deliveries
 		// refer to the endpoint.
@@ -256,7 +258,7 @@ func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) erro
 		if err != nil {
 			return err
 		}
-		if done, err := finish(ctx, tx, c, r, next, false); !done || err != nil {
+		if recorded, err = finish(ctx, tx, c, r, next, false); !recorded || err != nil {
 			return err
 		}
 		switch r.Outcome {
@@ -280,32 +282,39 @@ func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) erro
 			h.ResumeAt, h.Allowance, h.Disabled)
 		return err
 	})
+	return recorded && err == nil, err
 }
 
 // RecoverCrashed gives up on attempts whose lease has ended and returns how
-// many there were. Each counts as an attempt and is retried like a failure.
+// many it recorded. Each counts as an attempt and is retried like a failure.
 func (s *Store) RecoverCrashed(ctx context.Context, rules Rules) (int, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, attempt_id, attempts_used FROM deliveries
+		SELECT d.id, a.id, a.started_at, attempts_used
+		FROM deliveries d JOIN attempts a ON a.id = d.attempt_id
 		WHERE state = 'sending' AND due_at <= now()
 		ORDER BY due_at LIMIT 500`)
 	if err != nil {
 		return 0, err
 	}
 	crashed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (c Claim, err error) {
-		err = row.Scan(&c.DeliveryID, &c.AttemptID, &c.AttemptsUsed)
+		err = row.Scan(&c.DeliveryID, &c.AttemptID, &c.StartedAt, &c.AttemptsUsed)
 		return c, err
 	})
 	if err != nil {
 		return 0, err
 	}
-	for i, c := range crashed {
+	n := 0
+	for _, c := range crashed {
 		r := Result{Outcome: Unknown, Error: "the worker stopped before recording a result"}
-		if err := s.Finish(ctx, c, r, rules); err != nil {
-			return i, err
+		recorded, err := s.Finish(ctx, c, r, rules)
+		if err != nil {
+			return n, err
+		}
+		if recorded { // and not by the other scheduler
+			n++
 		}
 	}
-	return len(crashed), nil
+	return n, nil
 }
 
 // transition is where a delivery goes after an attempt.
@@ -350,7 +359,8 @@ func finish(ctx context.Context, q querier, c Claim, r Result, next transition, 
 			UPDATE deliveries
 			SET state = $6, due_at = now() + $7, failure_reason = nullif($8, ''), attempt_id = NULL,
 				failed_at = CASE WHEN $6 = 'failed' THEN now() END, attempts_used = attempts_used - $9
-			WHERE id = $1 AND attempt_id = $2 AND (NOT $10 OR EXISTS (
+			WHERE id = $1 AND attempt_id = $2
+				AND EXISTS (SELECT FROM attempts WHERE id = $2 AND started_at = $11) AND (NOT $10 OR EXISTS (
 				SELECT FROM endpoints WHERE id = endpoint_id AND unsuccessful = 0 AND pauses = 0 AND allowance = 0
 			))
 			RETURNING id
@@ -361,6 +371,6 @@ func finish(ctx context.Context, q querier, c Claim, r Result, next transition, 
 		)
 		SELECT EXISTS (SELECT FROM delivery)`,
 		c.DeliveryID, c.AttemptID, r.Outcome, r.StatusCode, message,
-		next.state, next.wait, next.reason, next.refund, onlyHealthy).Scan(&done)
+		next.state, next.wait, next.reason, next.refund, onlyHealthy, c.StartedAt).Scan(&done)
 	return done, err
 }

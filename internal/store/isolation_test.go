@@ -199,7 +199,7 @@ func TestDeliveryWaitsAsLongAsTheEndpointAsked(t *testing.T) {
 	i := newIsolation(t, 1)
 	c := i.claim(i.queue())[0]
 	r := store.Result{Outcome: store.RetryLater, StatusCode: 429, Wait: time.Hour}
-	if err := i.Finish(context.Background(), c, r, retryNow); err != nil {
+	if _, err := i.Finish(context.Background(), c, r, retryNow); err != nil {
 		t.Fatal(err)
 	}
 	if i.count(`state = 'waiting' AND due_at > now() + interval '59 minutes'`) != 1 {
@@ -223,7 +223,7 @@ func TestEnablingStartsFreshAndSendsNothing(t *testing.T) {
 	}
 	// One more failure must not disable or pause it.
 	addDeliveries(t, i.Store, 1)
-	if err := i.Finish(ctx, i.claim(i.queue())[0], store.Result{Outcome: store.Failed}, retryNow); err != nil {
+	if _, err := i.Finish(ctx, i.claim(i.queue())[0], store.Result{Outcome: store.Failed}, retryNow); err != nil {
 		t.Fatal(err)
 	}
 	if e := i.endpoint(); e.Status != "enabled" {
@@ -287,7 +287,8 @@ func TestIntakeAndDeliveryDoNotDeadlock(t *testing.T) {
 					if n%3 == 0 {
 						outcome = store.Failed
 					}
-					check(i.Finish(ctx, c, store.Result{Outcome: outcome}, retryNow))
+					_, err := i.Finish(ctx, c, store.Result{Outcome: outcome}, retryNow)
+					check(err)
 				}
 				check(i.Unqueue(ctx, ids[min(len(ids), 10):]))
 			}

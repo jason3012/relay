@@ -28,8 +28,8 @@ func Open(ctx context.Context, url string) (*Store, error) { return open(ctx, ur
 
 // OpenForDelivery connects without waiting for each commit to reach the disk,
 // which makes recording results much faster. If Postgres crashes, it can forget
-// the last moment of claims and results. Those deliveries are then sent again,
-// and no event is lost. Anything that confirms something to a person or an
+// the last moment of claims and results. Those deliveries are then tried again,
+// or kept as failed after the last attempt, and no event is lost. Anything that confirms something to a person or an
 // application must use Open.
 func OpenForDelivery(ctx context.Context, url string) (*Store, error) { return open(ctx, url, "off") }
 
@@ -45,7 +45,9 @@ func open(ctx context.Context, url, synchronousCommit string) (*Store, error) {
 	// A process that vanishes in the middle of a transaction would otherwise
 	// keep its locks, including the scheduler's, until the network gives up.
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "10s"
-	if cfg.MaxConns < 10 && !strings.Contains(url, "pool_max_conns") {
+	// The default depends on the computer, and could use up what Postgres
+	// allows once there are many workers.
+	if !strings.Contains(url, "pool_max_conns") {
 		cfg.MaxConns = 10
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

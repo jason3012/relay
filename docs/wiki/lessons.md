@@ -12,6 +12,7 @@ Bugs from building the core that were hard to find or easy to repeat.
 
 ## Crashes and networks
 
+- **Postgres can give out the same ID twice after a crash**, if the first use never reached the disk. IDs from fast commits don't prove who owns something. Attempts are checked by ID and start time.
 - **A frozen connection is worse than a closed one.** Nothing reports an error, so every database and queue call has a deadline.
 - **SQS hides a message that was handed to a dead worker.** A short visibility timeout brings it back quickly. Claims in Postgres prevent it from being sent twice.
 - **A late success proves little.** A request that began before a pause can succeed during it. It must not end the pause.

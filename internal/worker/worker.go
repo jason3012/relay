@@ -130,9 +130,12 @@ func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time)
 	defer cancel()
 	for {
 		try, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := w.Store.Finish(try, c, result, w.Rules)
+		recorded, err := w.Store.Finish(try, c, result, w.Rules)
 		cancel()
 		w.Store.DropIfFrozen(err)
+		if err == nil && !recorded {
+			return
+		}
 		if err == nil {
 			retry := c.AttemptsUsed > 1
 			metrics.Attempts.WithLabelValues(string(result.Outcome), strconv.FormatBool(retry)).Inc()
