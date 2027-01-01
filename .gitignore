@@ -1,0 +1,6 @@
+.DS_Store
+/bin/
+/results/
+*.out
+.env
+.claude/settings.local.json

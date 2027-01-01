@@ -1,0 +1,15 @@
+#!/bin/sh
+# Enforces the commit rules in CLAUDE.md.
+msg=$(git stripspace --strip-comments < "$1")
+
+if printf '%s\n' "$msg" | grep -Eiq '^co-authored-by:.*(claude|anthropic)|generated with .*claude'; then
+  echo "commit rejected: Claude must not be credited as an author" >&2
+  exit 1
+fi
+
+case "$msg" in "Merge "*) exit 0 ;; esac
+
+if ! printf '%s\n' "$msg" | sed 1d | grep -Eq '^[-*] .'; then
+  echo "commit rejected: add a description with short bullet points under the subject line" >&2
+  exit 1
+fi
