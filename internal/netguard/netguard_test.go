@@ -17,6 +17,16 @@ func TestAllows(t *testing.T) {
 		"127.0.0.1":              {false, true},
 		"::ffff:127.0.0.1":       {false, true},
 		"fd00::1":                {false, true},
+		"fd00::1%en0":            {false, true},
+		"192.0.0.1":              {false, false},
+		"192.0.2.1":              {false, false},
+		"192.88.99.1":            {false, false},
+		"198.18.0.1":             {false, false},
+		"198.19.255.255":         {false, false},
+		"198.51.100.1":           {false, false},
+		"203.0.113.1":            {false, false},
+		"2001:db8::1":            {false, false},
+		"3fff::1":                {false, false},
 		"10.1.2.3":               {false, false},
 		"::ffff:10.1.2.3":        {false, false},
 		"172.31.255.255":         {false, false},
@@ -45,9 +55,25 @@ func TestAllows(t *testing.T) {
 }
 
 func TestBadExceptionIsRejected(t *testing.T) {
-	for _, text := range []string{"true", "127.0.0.1", "10.0.0.0/8,"} {
+	for _, text := range []string{"true", "127.0.0.1", "10.0.0.0/8,", "10.1.2.3/8", "::ffff:10.0.0.0/104"} {
 		if _, err := New(text); err == nil {
 			t.Errorf("%q was accepted", text)
+		}
+	}
+}
+
+func TestControl(t *testing.T) {
+	for address, want := range map[string]error{
+		"8.8.8.8:443":                 nil,
+		"[2606:4700::1111]:443":       nil,
+		"127.0.0.1:80":                ErrBlocked,
+		"[::ffff:169.254.169.254]:80": ErrBlocked,
+		"example.com:80":              ErrBlocked,
+		"/var/run/docker.sock":        ErrBlocked,
+		"":                            ErrBlocked,
+	} {
+		if got := (Guard{}).Control("tcp", address, nil); got != want {
+			t.Errorf("%q: got %v, want %v", address, got, want)
 		}
 	}
 }

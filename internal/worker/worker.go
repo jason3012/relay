@@ -114,7 +114,7 @@ func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, le
 
 func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.Timeout)
-	result := send(ctx, client, c)
+	result := w.send(ctx, client, c)
 	cancel()
 
 	// Keep trying to record until the lease ends. After that the
@@ -138,7 +138,7 @@ func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time)
 	}
 }
 
-func send(ctx context.Context, client *http.Client, c store.Claim) store.Result {
+func (w *Worker) send(ctx context.Context, client *http.Client, c store.Claim) store.Result {
 	body := payload(c)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))
 	if err != nil {
@@ -151,6 +151,7 @@ func send(ctx context.Context, client *http.Client, c store.Claim) store.Result 
 	}
 	res, err := client.Do(req)
 	if err != nil {
+		w.Log.Info("request failed", "delivery", c.DeliveryID, "error", err)
 		return failed(0, describe(err))
 	}
 	defer res.Body.Close()
@@ -174,12 +175,14 @@ func describe(err error) error {
 	var timeout net.Error
 	var tlsErr *tls.CertificateVerificationError
 	switch {
-	case errors.Is(err, netguard.ErrBlocked):
-		return netguard.ErrBlocked
+	case errors.Is(err, netguard.ErrBlocked), errors.As(err, &dns) && dns.IsNotFound:
+		// One message for both. Telling them apart would let a customer find
+		// out which internal names exist.
+		return errors.New("the host was not found, or its address is private or reserved")
 	case errors.As(err, &timeout) && timeout.Timeout():
 		return errors.New("the endpoint took too long to answer")
 	case errors.As(err, &dns):
-		return errors.New("the host name could not be found")
+		return errors.New("the host name could not be looked up")
 	case errors.As(err, &tlsErr):
 		return errors.New("the endpoint's certificate is not valid")
 	case errors.Is(err, syscall.ECONNREFUSED):
