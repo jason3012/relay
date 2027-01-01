@@ -17,7 +17,9 @@ CREATE INDEX deliveries_failed ON deliveries (endpoint_id, failed_at) WHERE stat
 
 -- The scheduler looks for due deliveries one endpoint at a time.
 DROP INDEX deliveries_waiting;
-CREATE INDEX deliveries_waiting ON deliveries (endpoint_id, due_at) WHERE state = 'waiting';
+CREATE INDEX deliveries_waiting ON deliveries (endpoint_id, due_at, id) WHERE state = 'waiting';
+-- Counting what is in progress must not read the whole history.
+CREATE INDEX deliveries_active ON deliveries (endpoint_id) WHERE state IN ('queued', 'sending');
 CREATE INDEX deliveries_endpoint ON deliveries (endpoint_id, id);
 
 ALTER TABLE attempts ADD COLUMN is_test boolean NOT NULL DEFAULT false;

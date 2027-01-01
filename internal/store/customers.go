@@ -88,26 +88,44 @@ func (s *Store) ListEndpoints(ctx context.Context, customerID string) ([]Endpoin
 
 // DisableEndpoint stops sending to an endpoint at its owner's request.
 func (s *Store) DisableEndpoint(ctx context.Context, customerID, id string) (Endpoint, error) {
-	return s.updateEndpoint(ctx, customerID, id, `
-		disabled_at = coalesce(disabled_at, now()), disabled_reason = coalesce(disabled_reason, 'disabled by request')`)
+	rows, err := s.pool.Query(ctx, `
+		UPDATE endpoints SET disabled_at = coalesce(disabled_at, now()),
+			disabled_reason = coalesce(disabled_reason, 'disabled by request')
+		WHERE customer_id = $1 AND id = $2 RETURNING `+endpointColumns, customerID, id)
+	return oneEndpoint(rows, err)
 }
 
 // EnableEndpoint starts sending again with a clean history. It does nothing to
 // an endpoint that is already enabled, so it can't be used to skip a pause.
 func (s *Store) EnableEndpoint(ctx context.Context, customerID, id string) (Endpoint, error) {
-	return s.updateEndpoint(ctx, customerID, id, `
-		disabled_at = NULL, disabled_reason = NULL,
-		failures_in_a_row = CASE WHEN disabled_at IS NULL THEN failures_in_a_row ELSE 0 END,
-		unsuccessful = CASE WHEN disabled_at IS NULL THEN unsuccessful ELSE 0 END,
-		first_failure_at = CASE WHEN disabled_at IS NULL THEN first_failure_at END,
-		pauses = CASE WHEN disabled_at IS NULL THEN pauses ELSE 0 END,
-		resume_at = CASE WHEN disabled_at IS NULL THEN resume_at END,
-		allowance = CASE WHEN disabled_at IS NULL THEN allowance ELSE 1 END`)
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			SELECT FROM endpoints
+			WHERE customer_id = $1 AND id = $2 AND disabled_at IS NOT NULL FOR NO KEY UPDATE`, customerID, id)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		// The scheduler may not have failed all of these yet, and enabling must
+		// not send anything by itself.
+		if _, err := tx.Exec(ctx, `
+			UPDATE deliveries SET state = 'failed', failed_at = now(), failure_reason = $2
+			WHERE endpoint_id = $1 AND state IN ('waiting', 'queued')`, id, reasonDisabled); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE endpoints SET disabled_at = NULL, disabled_reason = NULL, failures_in_a_row = 0, unsuccessful = 0,
+				first_failure_at = NULL, pauses = 0, resume_at = NULL, allowance = 1
+			WHERE id = $1`, id)
+		return err
+	})
+	if err != nil {
+		return Endpoint{}, err
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+endpointColumns+` FROM endpoints WHERE customer_id = $1 AND id = $2`, customerID, id)
+	return oneEndpoint(rows, err)
 }
 
-func (s *Store) updateEndpoint(ctx context.Context, customerID, id, set string) (Endpoint, error) {
-	rows, err := s.pool.Query(ctx, `
-		UPDATE endpoints SET `+set+` WHERE customer_id = $1 AND id = $2 RETURNING `+endpointColumns, customerID, id)
+func oneEndpoint(rows pgx.Rows, err error) (Endpoint, error) {
 	if err != nil {
 		return Endpoint{}, err
 	}

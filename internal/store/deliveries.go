@@ -65,9 +65,7 @@ type Result struct {
 func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout time.Duration) ([]int64, error) {
 	var ids []int64
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Two schedulers counting at the same time would both fill the limits.
-		var leader bool
-		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(7283002)`).Scan(&leader); err != nil || !leader {
+		if leader, err := lead(ctx, tx); err != nil || !leader {
 			return err
 		}
 		// Sorting by turn gives every endpoint its first slot before any gets a
@@ -112,15 +110,27 @@ func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout ti
 // list, a limited number at a time. Doing it here, and not when the endpoint is
 // disabled, also catches an event that arrived at the same moment.
 func (s *Store) FailDisabled(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `
-		WITH stranded AS MATERIALIZED (
-			SELECT d.id FROM endpoints e JOIN deliveries d ON d.endpoint_id = e.id
-			WHERE e.disabled_at IS NOT NULL AND d.state = 'waiting' LIMIT 5000
-		)
-		UPDATE deliveries d SET state = 'failed', failed_at = now(), failure_reason = $1
-		FROM stranded, endpoints e
-		WHERE d.id = stranded.id AND d.state = 'waiting' AND e.id = d.endpoint_id AND e.disabled_at IS NOT NULL`, reasonDisabled)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if leader, err := lead(ctx, tx); err != nil || !leader {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			WITH stranded AS MATERIALIZED (
+				SELECT d.id FROM endpoints e JOIN deliveries d ON d.endpoint_id = e.id
+				WHERE e.disabled_at IS NOT NULL AND d.state = 'waiting' LIMIT 5000
+			)
+			UPDATE deliveries d SET state = 'failed', failed_at = now(), failure_reason = $1
+			FROM stranded, endpoints e
+			WHERE d.id = stranded.id AND d.state = 'waiting' AND e.id = d.endpoint_id AND e.disabled_at IS NOT NULL`, reasonDisabled)
+		return err
+	})
+}
+
+// lead reports whether this scheduler is the one working. Two that counted at
+// the same time would both fill the limits. It lasts until tx ends.
+func lead(ctx context.Context, tx pgx.Tx) (leader bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(7283002)`).Scan(&leader)
+	return leader, err
 }
 
 // Unqueue undoes QueueDue for deliveries whose messages could not be sent.
@@ -170,11 +180,12 @@ func (s *Store) Claim(ctx context.Context, ids []int64, lease time.Duration) ([]
 	var claims []Claim
 	// A batch is one round trip and one transaction.
 	batch := &pgx.Batch{}
-	// Locking paused endpoints keeps two workers from both sending a test.
+	// The lock keeps an endpoint from being paused or disabled between the next
+	// two statements, and two workers from both sending it a test.
 	batch.Queue(`
 		SELECT FROM endpoints
-		WHERE pauses > 0 AND id IN (SELECT endpoint_id FROM deliveries WHERE id = ANY($1) AND state = 'queued')
-		ORDER BY id FOR UPDATE`, ids)
+		WHERE id IN (SELECT endpoint_id FROM deliveries WHERE id = ANY($1) AND state = 'queued')
+		ORDER BY id FOR NO KEY UPDATE`, ids)
 	batch.Queue(`
 		WITH held AS (
 			SELECT d.id FROM deliveries d JOIN endpoints e ON e.id = d.endpoint_id
@@ -232,13 +243,14 @@ func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) erro
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		// Everything locks the endpoint before its deliveries, which rules out
-		// deadlocks.
+		// deadlocks. NO KEY keeps it from blocking intake, whose new deliveries
+		// refer to the endpoint.
 		var h health.State
 		report := health.Report{Wait: r.Wait, Test: c.Test}
 		err := tx.QueryRow(ctx, `
 			SELECT failures_in_a_row, unsuccessful, first_failure_at, pauses, resume_at, allowance,
 				disabled_at IS NOT NULL, clock_timestamp()
-			FROM endpoints WHERE id = $1 FOR UPDATE`, c.EndpointID).
+			FROM endpoints WHERE id = $1 FOR NO KEY UPDATE`, c.EndpointID).
 			Scan(&h.FailuresInARow, &h.Unsuccessful, &h.FirstFailureAt, &h.Pauses, &h.ResumeAt, &h.Allowance,
 				&h.Disabled, &report.At)
 		if err != nil {

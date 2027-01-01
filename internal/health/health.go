@@ -31,7 +31,7 @@ type State struct {
 	// Unsuccessful counts everything since the last success.
 	Unsuccessful   int
 	FirstFailureAt *time.Time
-	// Pauses counts pauses since the last success. Above zero, the endpoint
+	// Pauses counts pauses since the endpoint last resumed. Above zero, the endpoint
 	// gets one test delivery at a time.
 	Pauses int
 	// ResumeAt is when sending may start again after a pause or RetryLater.
@@ -64,16 +64,7 @@ func (p Policy) After(s State, r Report) State {
 		return s
 	}
 	if r.Outcome == Succeeded {
-		next := State{}
-		if s.Pauses > 0 {
-			next.Allowance = 2
-		} else if s.Allowance > 0 {
-			next.Allowance = s.Allowance + 1
-		}
-		if next.Allowance >= p.Limit {
-			next.Allowance = 0
-		}
-		return next
+		return p.afterSuccess(s, r)
 	}
 
 	s.Unsuccessful++
@@ -98,6 +89,31 @@ func (p Policy) After(s State, r Report) State {
 		s.resumeNoEarlierThan(r.At.Add(p.Shorten(pauseLength(s.Pauses))))
 	}
 	return s
+}
+
+func (p Policy) afterSuccess(s State, r Report) State {
+	next := State{Allowance: s.Allowance}
+	// A request that was already in progress can succeed after a pause or hold
+	// began. It proves the endpoint is alive, but does not cut the wait short.
+	if s.ResumeAt != nil && s.ResumeAt.After(r.At) {
+		next.ResumeAt = s.ResumeAt
+	}
+	if s.Pauses > 0 && !r.Test {
+		next.Pauses, next.ResumeAt = s.Pauses, s.ResumeAt
+		return next
+	}
+	if next.ResumeAt != nil {
+		return next
+	}
+	if s.Pauses > 0 {
+		next.Allowance = 2
+	} else if s.Allowance > 0 {
+		next.Allowance++
+	}
+	if next.Allowance >= p.Limit {
+		next.Allowance = 0
+	}
+	return next
 }
 
 func (s *State) resumeNoEarlierThan(t time.Time) {

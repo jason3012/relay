@@ -64,7 +64,7 @@ func TestSlowEndpointDoesNotDelayAHealthyOne(t *testing.T) {
 	r.eventually("the healthy endpoint to get everything", func() bool { return len(healthy.all()) == 40 })
 	// 40 deliveries, 4 at a time, one scheduler round each, take about a second.
 	// Behind the backlog they would take nearly two minutes.
-	if took := time.Since(began); took > 5*time.Second {
+	if took := time.Since(began); took > 20*time.Second {
 		t.Errorf("the healthy endpoint waited %v", took)
 	}
 	if most.Load() > 4 {

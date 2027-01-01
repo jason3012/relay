@@ -186,3 +186,39 @@ func TestNoEndpointGetsMoreThanItsLimitOrTheWholeQueue(t *testing.T) {
 		}
 	}
 }
+
+// After a large replay every delivery is due at the same moment. A plan that
+// has to sort them, or read the table once per endpoint, takes seconds, and
+// then nobody's deliveries are queued.
+func TestQueuingStaysFastBesideAHugeReplay(t *testing.T) {
+	s, url := openURL(t)
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	for _, sql := range []string{`
+		INSERT INTO customers (id, name) VALUES ('c', 'c');
+		INSERT INTO endpoints (id, customer_id, url, secret, event_types)
+			SELECT 'ep_' || i, 'c', 'https://example.com', '', '{*}' FROM generate_series(1, 2000) i;
+		INSERT INTO events (id, customer_id, key, type, data)
+			SELECT 'evt_' || i, 'c', i, 'a', '1' FROM generate_series(1, 100000) i;
+		INSERT INTO deliveries (event_id, endpoint_id) SELECT id, 'ep_1' FROM events;
+		INSERT INTO deliveries (event_id, endpoint_id) VALUES ('evt_1', 'ep_2')`,
+		`VACUUM ANALYZE`} {
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	began := time.Now()
+	ids, err := s.QueueDue(ctx, 1000, 10, minute)
+	took := time.Since(began)
+	if err != nil || len(ids) != 11 {
+		t.Errorf("queued %d, error %v, want 10 and 1", len(ids), err)
+	}
+	t.Logf("took %v", took)
+	if took > time.Second {
+		t.Errorf("took %v", took)
+	}
+}

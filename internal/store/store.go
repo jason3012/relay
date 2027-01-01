@@ -30,6 +30,8 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	// A confirmed event must survive a Postgres crash, so never inherit a
 	// server default that confirms commits before they reach disk.
 	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "on"
+	// Compiling queries pays off for long reports. Here it only adds delays.
+	cfg.ConnConfig.RuntimeParams["jit"] = "off"
 	// A process that vanishes in the middle of a transaction would otherwise
 	// keep its locks, including the scheduler's, until the network gives up.
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "10s"

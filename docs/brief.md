@@ -11,7 +11,7 @@ Terms used here are defined in the [glossary](../GLOSSARY.md).
 - **Intake API:** accepts events, ignores duplicate submissions, and saves each event before confirming it.
 - **Delivery workers:** send events to endpoints over HTTP and record every attempt.
 - **Signing:** sign every request following the Standard Webhooks spec, with a message ID that stays the same across retries.
-- **Retries:** 8 attempts in total: immediately, then after 5s, 5m, 30m, 2h, 5h, 10h and 10h, with some random variation. Respect "retry later" responses (see "Retry later responses"). The countdown stops while an endpoint is paused.
+- **Retries:** 8 attempts in total: immediately, then after 5s, 5m, 30m, 2h, 5h, 10h and 10h, with some random variation. Respect "retry later" responses (see "Retry later responses"). While an endpoint is paused, its deliveries use up no attempts.
 - **Isolation:** limit how much any single endpoint can consume, and pause endpoints that keep failing (see "Pausing endpoints").
 - **Failed deliveries and replay:** keep deliveries that used up their attempts, or whose endpoint was disabled, and allow them to be resent. A replay keeps the same message ID and gets a fresh set of 8 attempts. The endpoint must be enabled.
 - **URL safety:** customers supply the URLs, so block requests to internal or private network addresses.
@@ -31,7 +31,7 @@ Terms used here are defined in the [glossary](../GLOSSARY.md).
 - **When:** after 10 failures in a row, the endpoint is paused for 1 minute. "Retry later" responses are respected and do not count toward the 10.
 - **While paused:** its deliveries wait in Postgres and use up no attempts.
 - **Testing:** when the pause ends, Relay sends one real delivery as a test.
-  - If it succeeds, the endpoint resumes gradually, so the backlog does not knock it over again.
+  - If it succeeds, the endpoint resumes gradually, so the backlog does not knock it over again. Only the test ends a pause. Requests that were already in progress do not.
   - If it fails, the test is recorded but does not count toward that delivery's 8 attempts. The next pause is longer, up to 1 hour.
 - **Disabling:** an endpoint with no success for 5 days is disabled, measured from its first failure since its last success. It must also have had at least 10 unsuccessful responses in that time, so a quiet endpoint is not disabled after one or two. Its waiting deliveries move to the failed list, where they are kept and can be resent.
 

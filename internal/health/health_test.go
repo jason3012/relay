@@ -48,8 +48,9 @@ func TestLeftoverFailuresDoNotLengthenThePause(t *testing.T) {
 
 func TestSuccessResumesGradually(t *testing.T) {
 	s := paused(t)
-	for _, want := range []int{2, 3, 4, 0, 0} {
-		s = policy.After(s, Report{Outcome: Succeeded, At: start})
+	resumed := *s.ResumeAt
+	for i, want := range []int{2, 3, 4, 0, 0} {
+		s = policy.After(s, Report{Outcome: Succeeded, Test: i == 0, At: resumed})
 		if s != (State{Allowance: want}) {
 			t.Fatalf("got %+v, want only an allowance of %d", s, want)
 		}
@@ -96,5 +97,22 @@ func TestDisablingNeedsFiveDaysAndTenUnsuccessfulResponses(t *testing.T) {
 		if !policy.After(s, Report{Outcome: outcome, At: start.Add(5 * days)}).Disabled {
 			t.Errorf("outcome %d: not disabled after 5 days", outcome)
 		}
+	}
+}
+
+func TestALeftoverSuccessDoesNotCutAWaitShort(t *testing.T) {
+	pause := paused(t)
+	after := policy.After(pause, Report{Outcome: Succeeded, At: start.Add(time.Second)})
+	if after.Pauses != 1 || !after.ResumeAt.Equal(*pause.ResumeAt) || after.Unsuccessful != 0 || after.FirstFailureAt != nil {
+		t.Errorf("got %+v, want the same pause and a fresh five days", after)
+	}
+	hold := policy.After(State{}, Report{Outcome: RetryLater, Wait: time.Hour, At: start})
+	after = policy.After(hold, Report{Outcome: Succeeded, At: start.Add(time.Second)})
+	if after.ResumeAt == nil || !after.ResumeAt.Equal(start.Add(time.Hour)) || after.Allowance != 1 {
+		t.Errorf("got %+v, want the hold kept", after)
+	}
+	after = policy.After(after, Report{Outcome: Succeeded, At: start.Add(time.Hour)})
+	if after != (State{Allowance: 2}) {
+		t.Errorf("got %+v, want it to resume gradually after the hold", after)
 	}
 }
