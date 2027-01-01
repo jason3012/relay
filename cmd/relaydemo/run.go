@@ -76,6 +76,7 @@ func run(names []string) (err error) {
 			names = append(names, s.name)
 		}
 	}
+	signal.Ignore(syscall.SIGPIPE) // the reset must run even when nobody can read the output
 	stopped := make(chan os.Signal, 1)
 	signal.Notify(stopped, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	finished, halted := make(chan error, 1), false
@@ -87,7 +88,10 @@ func run(names []string) (err error) {
 	}
 	fmt.Println("\nputting back the normal settings")
 	acting.Lock() // kept until the program ends
-	out, resetErr := exec.Command("scripts/reset.sh").CombinedOutput()
+	// In its own process group, a second Ctrl-C doesn't reach it.
+	reset := exec.Command("scripts/reset.sh")
+	reset.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, resetErr := reset.CombinedOutput()
 	if resetErr != nil {
 		resetErr = fmt.Errorf("could not put back the normal settings, run `make up`: %w\n%s", resetErr, out)
 	}
