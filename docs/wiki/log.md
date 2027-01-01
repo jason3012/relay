@@ -23,3 +23,10 @@
 
 - Postgres counted empty tables just before a burst. It now checks every 5 seconds, and every measurement starts from that worst case.
 - Pickup time is now split into receiving, claiming and deleting.
+
+## [2027-01-01] decision | Merge the fix for the slow rounds, and the design for slow endpoints (#14)
+
+- Three slow isolation rounds did not block the merge. Queue steps slowed together with Postgres steps, so the new setting is an unlikely cause.
+- The README doesn't warn people with their own Postgres, because nobody has seen the fault without emptied tables.
+- Slow endpoints will share one cap, set in `QueueDue`. Reserved worker slots would waste pickup time, and separate queues would complicate crash recovery.
+- A limit on endpoints per customer is a separate change, due before the portal.
