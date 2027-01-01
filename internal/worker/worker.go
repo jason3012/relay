@@ -1,0 +1,198 @@
+// Package worker sends deliveries to endpoints and records what happened.
+package worker
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/jason3012/relay/internal/queue"
+	"github.com/jason3012/relay/internal/retry"
+	"github.com/jason3012/relay/internal/signing"
+	"github.com/jason3012/relay/internal/store"
+)
+
+type Worker struct {
+	Store *store.Store
+	Queue *queue.Queue
+	Log   *slog.Logger
+	Clock retry.Clock
+	// Concurrency is the most requests in progress at once.
+	Concurrency int
+	// Timeout limits one whole request.
+	Timeout time.Duration
+	// Lease is how long a claimed delivery belongs to this worker. It must be
+	// longer than Timeout, or deliveries still in progress would be sent again.
+	Lease time.Duration
+}
+
+// Run works until ctx ends, then finishes the requests already in progress.
+func (w *Worker) Run(ctx context.Context) {
+	client := newClient(w.Concurrency)
+	slots := make(chan struct{}, w.Concurrency)
+	var sending sync.WaitGroup
+	defer sending.Wait()
+	for ctx.Err() == nil {
+		// Receive only what can start now. A message held while waiting for a
+		// free slot would be hidden from workers that have one.
+		free := takeSlots(ctx, slots)
+		claims, leaseEnd, err := w.receive(ctx, free)
+		for range free - len(claims) {
+			<-slots
+		}
+		if err != nil && ctx.Err() == nil {
+			w.Log.Error("could not take work", "error", err)
+			time.Sleep(500 * time.Millisecond)
+		}
+		for _, c := range claims {
+			sending.Go(func() {
+				defer func() { <-slots }()
+				w.deliver(client, c, leaseEnd)
+			})
+		}
+	}
+}
+
+// takeSlots waits for one slot, then takes as many more as are free, up to one
+// batch.
+func takeSlots(ctx context.Context, slots chan struct{}) int {
+	select {
+	case slots <- struct{}{}:
+	case <-ctx.Done():
+		return 0
+	}
+	for n := 1; n < queue.BatchSize; n++ {
+		select {
+		case slots <- struct{}{}:
+		default:
+			return n
+		}
+	}
+	return queue.BatchSize
+}
+
+func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, leaseEnd time.Time, err error) {
+	if max == 0 {
+		return nil, leaseEnd, nil
+	}
+	messages, err := w.Queue.Receive(ctx, max)
+	if err != nil || len(messages) == 0 {
+		return nil, leaseEnd, err
+	}
+	// From here on, finish even if the worker is told to stop, so that claimed
+	// deliveries are sent and not left for the scheduler to recover.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	ids := make([]int64, len(messages))
+	for i, m := range messages {
+		ids[i] = m.DeliveryID
+	}
+	leaseEnd = time.Now().Add(w.Lease)
+	claims, err = w.Store.Claim(ctx, ids, w.Lease)
+	w.Store.DropIfFrozen(err)
+	if err != nil {
+		return nil, leaseEnd, err
+	}
+	// The claims are saved, so the messages have done their job. The stale
+	// ones go too. If this fails they come back later and are stale then.
+	if err := w.Queue.Delete(ctx, messages); err != nil {
+		w.Log.Warn("could not delete messages", "error", err)
+	}
+	return claims, leaseEnd, nil
+}
+
+func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time) {
+	ctx, cancel := context.WithTimeout(context.Background(), w.Timeout)
+	result := send(ctx, client, c)
+	cancel()
+
+	// Keep trying to record until the lease ends. After that the
+	// scheduler treats the attempt as unknown and the delivery is sent again.
+	ctx, cancel = context.WithDeadline(context.Background(), leaseEnd)
+	defer cancel()
+	for {
+		try, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := w.Store.Finish(try, c, result, w.Clock.Wait)
+		cancel()
+		w.Store.DropIfFrozen(err)
+		if err == nil {
+			return
+		}
+		w.Log.Error("could not record result", "delivery", c.DeliveryID, "error", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+func send(ctx context.Context, client *http.Client, c store.Claim) store.Result {
+	body := payload(c)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))
+	if err != nil {
+		return failed(0, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "Relay/1")
+	if err := signing.SetHeaders(req.Header, c.Secret, c.EventID, time.Now(), body); err != nil {
+		return failed(0, err)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return failed(0, err)
+	}
+	defer res.Body.Close()
+	// After a 101 the body is the raw connection, which ignores ctx, and an
+	// endpoint could keep this worker reading forever. Relay never asks to
+	// switch protocols, so there is nothing to read.
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		// Reading a short body lets the connection be used again.
+		io.CopyN(io.Discard, res.Body, 16<<10)
+	}
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		return failed(res.StatusCode, fmt.Errorf("endpoint answered %d", res.StatusCode))
+	}
+	return store.Result{Outcome: store.Succeeded, StatusCode: res.StatusCode}
+}
+
+func failed(status int, err error) store.Result {
+	message := err.Error()
+	return store.Result{Outcome: store.Failed, StatusCode: status, Error: message[:min(len(message), 500)]}
+}
+
+// payload builds the same bytes for every attempt. The application's data is
+// copied in as it was received.
+func payload(c store.Claim) []byte {
+	var b bytes.Buffer
+	fmt.Fprintf(&b, `{"type":%q,"timestamp":%q,"data":`, c.EventType, c.EventTime.UTC().Format(time.RFC3339Nano))
+	b.Write(c.Data)
+	b.WriteByte('}')
+	return b.Bytes()
+}
+
+func newClient(concurrency int) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext:            (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			TLSHandshakeTimeout:    10 * time.Second,
+			MaxIdleConns:           concurrency,
+			MaxIdleConnsPerHost:    10,
+			IdleConnTimeout:        30 * time.Second,
+			MaxResponseHeaderBytes: 64 << 10,
+			DisableCompression:     true,
+			ForceAttemptHTTP2:      true,
+			// Many requests share one HTTP/2 connection. If it dies silently,
+			// each would time out until a ping finds out.
+			HTTP2: &http.HTTP2Config{SendPingTimeout: 5 * time.Second, PingTimeout: 5 * time.Second},
+		},
+		// Only a 2xx is a success, so a redirect is an answer, not a path to follow.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}

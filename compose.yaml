@@ -13,3 +13,6 @@ services:
       test: pg_isready -U relay -h 127.0.0.1
       interval: 1s
       retries: 30
+  sqs:
+    image: softwaremill/elasticmq-native:latest
+    ports: ["127.0.0.1:9324:9324"]
