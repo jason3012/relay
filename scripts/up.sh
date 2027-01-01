@@ -11,7 +11,13 @@ mkdir -p .kube
 if ! kind get clusters 2>/dev/null | grep -qx relay; then
   kind create cluster --config deploy/local/kind.yaml --wait 120s
 fi
+# The cluster may be stopped, for example after the computer restarted.
+docker start relay-control-plane >/dev/null
 kind export kubeconfig --name relay --quiet
+for _ in $(seq 60); do
+  kubectl get --raw /readyz >/dev/null 2>&1 && break
+  sleep 2
+done
 
 docker build --quiet --tag relay:dev .
 kind load docker-image relay:dev --name relay

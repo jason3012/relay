@@ -9,6 +9,17 @@ Two promises shape the design:
 
 The exact rules for retries, pausing, "retry later" and replay are in the [brief](../brief.md).
 
+## Where things are
+
+| To understand | Read |
+|---|---|
+| The flow from event to delivery | The README, then `internal/store/deliveries.go`, which holds every state change |
+| Pausing and disabling | `internal/health`, one function with no database or clock |
+| URL safety | `internal/netguard`, which checks each connection |
+| What survives which crash | ADRs 0001 and 0002, and `cmd/relay/*_test.go`, which kill real processes |
+| How to prove that it works | The `verify-relay` skill |
+| The numbers | `docs/results.md`, written by `make measure` |
+
 ## Order of work
 
-Core, in six milestones: intake, delivery, URL safety, isolation, running it on Kubernetes, and the measured demo. The owner reviews the core before any expanded feature starts. Progress is tracked in GitHub issues.
+The core is built: intake, delivery, URL safety, isolation, Kubernetes, and the measured demo. Next, the owner reviews it. Only then do the expanded features start, one at a time: the customer portal, payload transformations, two simulated regions, and fixed outbound addresses. Progress is tracked in GitHub issues.
