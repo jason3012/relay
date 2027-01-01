@@ -17,7 +17,10 @@ spec:
       containers:
         - name: postgres
           image: postgres:17-alpine
-          args: [-c, max_connections=200, -c, shared_buffers=256MB]
+          # Postgres plans queries by the row counts it took last. If it counted
+          # empty tables just before a burst, the burst is slow until the next
+          # count, which is up to a minute away by default. See docs/wiki/lessons.md.
+          args: [-c, max_connections=200, -c, shared_buffers=256MB, -c, autovacuum_naptime=5s]
           env:
             - {name: POSTGRES_USER, value: relay}
             - name: POSTGRES_PASSWORD

@@ -94,6 +94,7 @@ func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, le
 	if err != nil || len(messages) == 0 {
 		return nil, leaseEnd, err
 	}
+	began = pickedUp("receive", began)
 	// From here on, finish even if the worker is told to stop, so that claimed
 	// deliveries are sent and not left for the scheduler to recover.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -108,13 +109,21 @@ func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, le
 	if err != nil {
 		return nil, leaseEnd, err
 	}
+	began = pickedUp("claim", began)
 	// The claims are saved, so the messages have done their job. The stale
 	// ones go too. If this fails they come back later and are stale then.
 	if err := w.Queue.Delete(ctx, messages); err != nil {
 		w.Log.Warn("could not delete messages", "error", err)
 	}
-	metrics.PickupSeconds.Observe(time.Since(began).Seconds())
+	pickedUp("delete", began)
 	return claims, leaseEnd, nil
+}
+
+// pickedUp records how long a step took, and returns when the next one began.
+func pickedUp(step string, began time.Time) time.Time {
+	now := time.Now()
+	metrics.PickupSeconds.WithLabelValues(step).Observe(now.Sub(began).Seconds())
+	return now
 }
 
 func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time) {
