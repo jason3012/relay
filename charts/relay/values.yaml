@@ -1,0 +1,44 @@
+image: relay:dev
+# Changing this restarts the pods. scripts/up.sh sets it to the image's ID.
+imageID: ""
+
+# Names of existing secrets and services. deploy/local creates the local ones.
+databaseSecret: relay-database # key: url
+apiKeySecret: relay-api-key # key: key
+aws:
+  secret: relay-aws # keys: access-key-id, secret-access-key
+  region: us-east-1
+  # Empty means real SQS. KEDA uses this too, from another namespace, so a
+  # service needs its namespace in the name.
+  sqsEndpoint: http://sqs.default:9324
+queue:
+  name: relay-deliveries
+  url: http://sqs.default:9324/000000000000/relay-deliveries
+
+# 1 is real time. 60 makes a minute of waiting pass in a second.
+clockSpeed: 1
+# Address ranges that deliveries may reach although they are private. Leave it
+# empty outside tests and demos.
+allowPrivateAddresses: ""
+
+# Most requests queued or in progress for one endpoint.
+endpointLimit: 10
+# Most deliveries queued at once. Must be larger than
+# worker.maxReplicas * worker.messagesPerReplica, or scaling stops early.
+queueCap: 1000
+
+api:
+  replicas: 2
+  nodePort: null
+scheduler:
+  # One works at a time. The other takes over if it stops.
+  replicas: 2
+worker:
+  # Requests each worker has in progress at once. An endpoint that never answers
+  # holds endpointLimit of them for 15 seconds, until it is paused. Requests
+  # mostly wait, so a high number costs little.
+  concurrency: 200
+  minReplicas: 1
+  maxReplicas: 8
+  # KEDA aims for this many waiting messages for each worker.
+  messagesPerReplica: 50

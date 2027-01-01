@@ -14,5 +14,5 @@ services:
       interval: 1s
       retries: 30
   sqs:
-    image: softwaremill/elasticmq-native:latest
+    image: softwaremill/elasticmq-native:1.7.1
     ports: ["127.0.0.1:9324:9324"]

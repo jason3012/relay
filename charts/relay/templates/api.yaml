@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay-api
+  labels: {{- include "relay.labels" "api" | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels: {{- include "relay.labels" "api" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "relay.labels" "api" | nindent 8 }}
+      annotations:
+        imageID: {{ .Values.imageID | quote }}
+    spec:
+      {{- include "relay.pod" . | nindent 6 }}
+      containers:
+        - name: api
+          image: {{ .Values.image }}
+          args: [api]
+          env:
+            {{- include "relay.env" . | nindent 12 }}
+            - name: RELAY_API_KEY
+              valueFrom: {secretKeyRef: {name: {{ .Values.apiKeySecret }}, key: key}}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+          # Requests keep arriving until every node hears that this pod is going.
+          lifecycle:
+            preStop: {sleep: {seconds: 5}}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 3
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          securityContext: {{- include "relay.security" . | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: relay-api
+spec:
+  type: {{ if .Values.api.nodePort }}NodePort{{ else }}ClusterIP{{ end }}
+  selector: {{- include "relay.labels" "api" | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      {{- with .Values.api.nodePort }}
+      nodePort: {{ . }}
+      {{- end }}

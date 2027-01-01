@@ -1,0 +1,70 @@
+{{- if le (int .Values.queueCap) (mul .Values.worker.maxReplicas .Values.worker.messagesPerReplica | int) }}
+{{- fail "queueCap must be larger than worker.maxReplicas * worker.messagesPerReplica, or KEDA never sees enough messages to reach maxReplicas" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay-worker
+  labels: {{- include "relay.labels" "worker" | nindent 4 }}
+spec:
+  # KEDA sets the number of replicas.
+  selector:
+    matchLabels: {{- include "relay.labels" "worker" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "relay.labels" "worker" | nindent 8 }}
+      annotations:
+        imageID: {{ .Values.imageID | quote }}
+    spec:
+      {{- include "relay.pod" . | nindent 6 }}
+      # Long enough to finish and record requests already in progress.
+      terminationGracePeriodSeconds: 40
+      containers:
+        - name: worker
+          image: {{ .Values.image }}
+          args: [worker]
+          env:
+            {{- include "relay.env" . | nindent 12 }}
+            - name: RELAY_CONCURRENCY
+              value: {{ .Values.worker.concurrency | quote }}
+          {{- include "relay.metrics" . | nindent 10 }}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 512Mi}
+          securityContext: {{- include "relay.security" . | nindent 12 }}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: relay-sqs
+spec:
+  secretTargetRef:
+    - {parameter: awsAccessKeyID, name: {{ .Values.aws.secret }}, key: access-key-id}
+    - {parameter: awsSecretAccessKey, name: {{ .Values.aws.secret }}, key: secret-access-key}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: relay-worker
+spec:
+  scaleTargetRef: {name: relay-worker}
+  minReplicaCount: {{ .Values.worker.minReplicas }}
+  maxReplicaCount: {{ .Values.worker.maxReplicas }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 4, periodSeconds: 15}]
+        scaleDown:
+          stabilizationWindowSeconds: 60
+  triggers:
+    - type: aws-sqs-queue
+      authenticationRef: {name: relay-sqs}
+      metadata:
+        queueURL: {{ .Values.queue.url }}
+        queueLength: {{ .Values.worker.messagesPerReplica | quote }}
+        awsRegion: {{ .Values.aws.region }}
+        {{- with .Values.aws.sqsEndpoint }}
+        awsEndpoint: {{ . }}
+        {{- end }}

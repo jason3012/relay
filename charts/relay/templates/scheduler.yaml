@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relay-scheduler
+  labels: {{- include "relay.labels" "scheduler" | nindent 4 }}
+spec:
+  replicas: {{ .Values.scheduler.replicas }}
+  selector:
+    matchLabels: {{- include "relay.labels" "scheduler" | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "relay.labels" "scheduler" | nindent 8 }}
+      annotations:
+        imageID: {{ .Values.imageID | quote }}
+    spec:
+      {{- include "relay.pod" . | nindent 6 }}
+      containers:
+        - name: scheduler
+          image: {{ .Values.image }}
+          args: [scheduler]
+          env:
+            {{- include "relay.env" . | nindent 12 }}
+            - name: RELAY_QUEUE_CAP
+              value: {{ .Values.queueCap | quote }}
+          {{- include "relay.metrics" . | nindent 10 }}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          securityContext: {{- include "relay.security" . | nindent 12 }}

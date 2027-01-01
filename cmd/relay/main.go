@@ -16,6 +16,7 @@ import (
 
 	"github.com/jason3012/relay/internal/api"
 	"github.com/jason3012/relay/internal/health"
+	"github.com/jason3012/relay/internal/metrics"
 	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/queue"
 	"github.com/jason3012/relay/internal/retry"
@@ -48,11 +49,18 @@ func run(ctx context.Context, log *slog.Logger, args []string) error {
 	if databaseURL == "" {
 		return errors.New("RELAY_DATABASE_URL is not set")
 	}
-	s, err := store.Open(ctx, databaseURL)
+	open := store.Open
+	if args[0] == "scheduler" || args[0] == "worker" {
+		open = store.OpenForDelivery
+	}
+	s, err := open(ctx, databaseURL)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer s.Close()
+	if addr := os.Getenv("RELAY_METRICS_ADDR"); addr != "" {
+		go metrics.Serve(ctx, addr, log)
+	}
 	return commands[args[0]](ctx, log, s)
 }
 
@@ -125,7 +133,7 @@ func runWorker(ctx context.Context, log *slog.Logger, s *store.Store) error {
 		Log:         log,
 		Clock:       clock,
 		Rules:       rules(clock, e.endpointLimit()),
-		Concurrency: e.positiveInt("RELAY_CONCURRENCY", 50),
+		Concurrency: e.positiveInt("RELAY_CONCURRENCY", 200),
 		Timeout:     e.duration("RELAY_TIMEOUT", 15*time.Second),
 		Lease:       e.duration("RELAY_LEASE", 30*time.Second),
 	}

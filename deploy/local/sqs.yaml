@@ -1,0 +1,26 @@
+# ElasticMQ speaks the SQS protocol and keeps messages in memory. Losing them
+# is safe, because Postgres is the record.
+apiVersion: v1
+kind: Service
+metadata: {name: sqs}
+spec:
+  selector: {app: sqs}
+  ports: [{port: 9324}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: sqs}
+spec:
+  selector: {matchLabels: {app: sqs}}
+  template:
+    metadata: {labels: {app: sqs}}
+    spec:
+      containers:
+        - name: sqs
+          image: softwaremill/elasticmq-native:1.7.1
+          readinessProbe:
+            tcpSocket: {port: 9324}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 512Mi}

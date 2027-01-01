@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jason3012/relay/internal/metrics"
 	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/queue"
 	"github.com/jason3012/relay/internal/retry"
@@ -116,7 +117,11 @@ func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, le
 
 func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.Timeout)
+	metrics.Sending.Inc()
+	began := time.Now()
 	result := w.send(ctx, client, c)
+	metrics.AttemptSeconds.Observe(time.Since(began).Seconds())
+	metrics.Sending.Dec()
 	cancel()
 
 	// Keep trying to record until the lease ends. After that the
@@ -125,10 +130,18 @@ func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time)
 	defer cancel()
 	for {
 		try, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := w.Store.Finish(try, c, result, w.Rules)
+		recorded, err := w.Store.Finish(try, c, result, w.Rules)
 		cancel()
 		w.Store.DropIfFrozen(err)
+		if err == nil && !recorded {
+			return
+		}
 		if err == nil {
+			retry := c.AttemptsUsed > 1
+			metrics.Attempts.WithLabelValues(string(result.Outcome), strconv.FormatBool(retry)).Inc()
+			if result.Outcome == store.Succeeded && !retry {
+				metrics.DeliverySeconds.Observe(time.Since(c.EventTime).Seconds())
+			}
 			return
 		}
 		w.Log.Error("could not record result", "delivery", c.DeliveryID, "error", err)

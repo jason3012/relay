@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func TestAStaleMessageClaimsNothing(t *testing.T) {
 		if err != nil || len(again) != 0 {
 			t.Errorf("%s: a stale message got %d claims, error %v", when, len(again), err)
 		}
-		if err := s.Finish(ctx, first[0], store.Result{Outcome: store.Succeeded}, retryNow); err != nil {
+		if _, err := s.Finish(ctx, first[0], store.Result{Outcome: store.Succeeded}, retryNow); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -82,8 +83,8 @@ func TestAResultAfterTheLeaseChangesNothing(t *testing.T) {
 	if err != nil || len(current) != 1 {
 		t.Fatalf("got %d claims, error %v", len(current), err)
 	}
-	if err := s.Finish(ctx, late[0], store.Result{Outcome: store.Failed}, retryNow); err != nil {
-		t.Fatal(err)
+	if recorded, err := s.Finish(ctx, late[0], store.Result{Outcome: store.Failed}, retryNow); recorded || err != nil {
+		t.Fatalf("recorded %v, error %v", recorded, err)
 	}
 	_, deliveries, err := s.GetEvent(ctx, "acme", event)
 	if err != nil {
@@ -92,6 +93,30 @@ func TestAResultAfterTheLeaseChangesNothing(t *testing.T) {
 	d := deliveries[0]
 	if d.State != "sending" || d.Attempts[0].Outcome != store.Unknown || d.Attempts[1].Outcome != "" {
 		t.Errorf("a late result changed the record: %+v", d)
+	}
+}
+
+// When Postgres crashes it can forget a claim and the attempt ID it used. The
+// next claim then gets the same ID, while the first worker is still sending.
+func TestAForgottenAttemptCannotRecordOnTheNextOne(t *testing.T) {
+	i := newIsolation(t, 1)
+	ctx := context.Background()
+	forgotten := i.claim(i.queue())[0]
+	i.exec(`UPDATE deliveries SET state = 'waiting', due_at = now(), attempts_used = 7, attempt_id = NULL`)
+	i.exec(`DELETE FROM attempts`)
+	i.exec(`ALTER TABLE attempts ALTER COLUMN id RESTART WITH ` + strconv.FormatInt(forgotten.AttemptID, 10))
+	current := i.claim(i.queue())[0]
+	if current.AttemptID != forgotten.AttemptID {
+		t.Fatal("the ID was not reused, so this proves nothing")
+	}
+	if recorded, err := i.Finish(ctx, forgotten, store.Result{Outcome: store.Failed}, retryNow); recorded || err != nil {
+		t.Errorf("the forgotten attempt: recorded %v, error %v", recorded, err)
+	}
+	if recorded, err := i.Finish(ctx, current, store.Result{Outcome: store.Succeeded}, retryNow); !recorded || err != nil {
+		t.Errorf("the current attempt: recorded %v, error %v", recorded, err)
+	}
+	if i.count(`state = 'succeeded'`) != 1 {
+		t.Error("the delivery did not succeed")
 	}
 }
 

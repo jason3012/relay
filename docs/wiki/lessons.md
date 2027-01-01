@@ -1,0 +1,33 @@
+# Lessons
+
+Bugs from building the core that were hard to find or easy to repeat.
+
+## Postgres
+
+- **A limit inside a CTE can be ignored.** Postgres may run the CTE again for each row it updates. `AS MATERIALIZED` makes it choose once. Without it, the queue cap failed under one query plan only.
+- **An index must match both the filter and the sort.** After a large replay every delivery is due at the same moment, and sorting them stalled queuing for everyone. The index on waiting deliveries therefore ends in `id`.
+- **Counting work in progress needs its own index.** Otherwise it reads the whole history, and gets slower as Relay runs.
+- **`FOR UPDATE` on an endpoint blocks intake.** New deliveries refer to the endpoint and need a light lock on it. `FOR NO KEY UPDATE` lets them through.
+- **Lock in one order everywhere:** the endpoint, then its deliveries by ID. Every deadlock found so far broke this rule.
+
+## Crashes and networks
+
+- **Postgres can give out the same ID twice after a crash**, if the first use never reached the disk. IDs from fast commits don't prove who owns something. Attempts are checked by ID and start time.
+- **A frozen connection is worse than a closed one.** Nothing reports an error, so every database and queue call has a deadline.
+- **SQS hides a message that was handed to a dead worker.** A short visibility timeout brings it back quickly. Claims in Postgres prevent it from being sent twice.
+- **A late success proves little.** A request that began before a pause can succeed during it. It must not end the pause.
+
+## Isolation
+
+- **Per-endpoint limits protect the queue, not the workers.** Ten endpoints that never answered held 10 requests each, which was every slot two workers had. 5% of healthy deliveries then took over 10 seconds. Requests mostly wait, so each worker now has 200 slots instead of 50, and healthy deliveries barely notice. The measurement found this. No test had.
+
+## Tests
+
+- **Break the rule on purpose.** Twelve isolation rules were broken one at a time to check that a test noticed. One test did not.
+- **Hold a transaction open to test a race.** That gives the same result every time. Hoping two goroutines meet does not.
+- **Check that a crash test crashes during the work.** The demo's first version sent every event before Postgres and the API were killed, so it proved nothing about intake. Zero repeated submissions was the clue.
+
+## Cluster
+
+- **KEDA resolves names from its own namespace**, so the queue's address needs the namespace in it.
+- **KEDA only sees the queue.** The backlog waits in Postgres, so a small queue cap would stop scaling early. The chart refuses such settings.

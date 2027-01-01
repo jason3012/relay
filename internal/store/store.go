@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,19 +23,33 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
-func Open(ctx context.Context, url string) (*Store, error) {
+// Open connects with commits that survive a Postgres crash.
+func Open(ctx context.Context, url string) (*Store, error) { return open(ctx, url, "on") }
+
+// OpenForDelivery connects without waiting for each commit to reach the disk,
+// which makes recording results much faster. If Postgres crashes, it can forget
+// the last moment of claims and results. Those deliveries are then tried again,
+// or kept as failed after the last attempt, and no event is lost. Anything that confirms something to a person or an
+// application must use Open.
+func OpenForDelivery(ctx context.Context, url string) (*Store, error) { return open(ctx, url, "off") }
+
+func open(ctx context.Context, url, synchronousCommit string) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		return nil, err
 	}
-	// A confirmed event must survive a Postgres crash, so never inherit a
-	// server default that confirms commits before they reach disk.
-	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "on"
+	// Set it every time, so that the server's default never decides.
+	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = synchronousCommit
 	// Compiling queries pays off for long reports. Here it only adds delays.
 	cfg.ConnConfig.RuntimeParams["jit"] = "off"
 	// A process that vanishes in the middle of a transaction would otherwise
 	// keep its locks, including the scheduler's, until the network gives up.
 	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "10s"
+	// The default depends on the computer, and could use up what Postgres
+	// allows once there are many workers.
+	if !strings.Contains(url, "pool_max_conns") {
+		cfg.MaxConns = 10
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, err

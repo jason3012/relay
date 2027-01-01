@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jason3012/relay/internal/metrics"
 	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/store"
 )
@@ -182,6 +183,7 @@ func (s *server) createEvent(w http.ResponseWriter, r *http.Request) {
 		s.storeError(w, r, err)
 		return
 	}
+	metrics.EventsAccepted.WithLabelValues(strconv.FormatBool(duplicate)).Inc()
 	status := http.StatusCreated
 	if duplicate {
 		status = http.StatusOK

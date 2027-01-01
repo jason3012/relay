@@ -1,0 +1,35 @@
+# Sends events and plays the customers' endpoints. It keeps its counts in
+# memory, so the demo never kills it.
+apiVersion: v1
+kind: Service
+metadata: {name: demo}
+spec:
+  type: NodePort
+  selector: {app: demo}
+  ports: [{port: 80, targetPort: 8080, nodePort: 30800}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: demo}
+spec:
+  selector: {matchLabels: {app: demo}}
+  template:
+    metadata:
+      labels: {app: demo}
+      annotations: {imageID: "IMAGE_ID"}
+    spec:
+      containers:
+        - name: demo
+          image: relay:dev
+          command: [relaydemo, serve]
+          env:
+            - {name: RELAY_API_URL, value: "http://relay-api"}
+            - {name: DEMO_URL, value: "http://demo"}
+            - name: RELAY_API_KEY
+              valueFrom: {secretKeyRef: {name: relay-api-key, key: key}}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 2
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 768Mi}

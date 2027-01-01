@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jason3012/relay/internal/metrics"
 	"github.com/jason3012/relay/internal/queue"
 	"github.com/jason3012/relay/internal/store"
 )
@@ -37,6 +38,7 @@ const (
 // Run works until ctx ends. Errors are logged and retried on the next round,
 // because everything left undone is still in Postgres.
 func (s *Scheduler) Run(ctx context.Context) {
+	go s.reportCounts(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -65,8 +67,32 @@ func (s *Scheduler) Run(ctx context.Context) {
 	}
 }
 
+// reportCounts runs beside the main loop, so slow counting never delays work.
+func (s *Scheduler) reportCounts(ctx context.Context) {
+	for ctx.Err() == nil {
+		stepCtx, cancel := context.WithTimeout(ctx, stepTimeout)
+		counts, err := s.Store.Counts(stepCtx)
+		cancel()
+		if err == nil {
+			for state, n := range counts.Deliveries {
+				metrics.Deliveries.WithLabelValues(state).Set(float64(n))
+			}
+			for status, n := range counts.Endpoints {
+				metrics.Endpoints.WithLabelValues(status).Set(float64(n))
+			}
+		} else if ctx.Err() == nil {
+			s.Log.Warn("could not count deliveries", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+		}
+	}
+}
+
 func (s *Scheduler) recoverCrashed(ctx context.Context) error {
 	n, err := s.Store.RecoverCrashed(ctx, s.Rules)
+	metrics.Attempts.WithLabelValues(string(store.Unknown), "false").Add(float64(n))
 	if n > 0 && err == nil {
 		s.Log.Warn("recovered deliveries from stopped workers", "count", n)
 	}
