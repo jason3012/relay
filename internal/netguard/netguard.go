@@ -45,7 +45,12 @@ func New(exceptions string) (Guard, error) {
 		if err != nil {
 			return Guard{}, fmt.Errorf("address range %q: %w", text, err)
 		}
-		g.exceptions = append(g.exceptions, p.Masked())
+		// A range that isn't written exactly probably allows more, or less, than
+		// its author meant.
+		if p != p.Masked() || p.Addr().Is4In6() {
+			return Guard{}, fmt.Errorf("address range %q: write it as its first address, such as 10.0.0.0/8", text)
+		}
+		g.exceptions = append(g.exceptions, p)
 	}
 	return g, nil
 }

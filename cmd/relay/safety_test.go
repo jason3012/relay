@@ -26,7 +26,7 @@ func TestPrivateAddressesAreBlockedByDefault(t *testing.T) {
 		}
 		blocked := 0
 		for _, d := range deliveries {
-			if len(d.Attempts) > 0 && d.Attempts[0].Error == "the address is private or reserved" {
+			if len(d.Attempts) > 0 && d.Attempts[0].Error == "the host was not found, or its address is private or reserved" {
 				blocked++
 			}
 		}

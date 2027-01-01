@@ -11,8 +11,15 @@ import (
 
 func open(t *testing.T) *store.Store {
 	t.Helper()
+	s, _ := openURL(t)
+	return s
+}
+
+func openURL(t *testing.T) (*store.Store, string) {
+	t.Helper()
 	t.Parallel()
-	s, err := store.Open(context.Background(), testdb.New(t))
+	url := testdb.New(t)
+	s, err := store.Open(context.Background(), url)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +27,7 @@ func open(t *testing.T) *store.Store {
 	if err := s.Migrate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	return s
+	return s, url
 }
 
 func TestDataIsKeptByteForByte(t *testing.T) {

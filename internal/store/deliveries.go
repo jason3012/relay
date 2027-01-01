@@ -72,6 +72,8 @@ func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout ti
 		}
 		// Sorting by turn gives every endpoint its first slot before any gets a
 		// second, so endpoints with a backlog can't use up the whole queue.
+		// MATERIALIZED makes Postgres choose once. It may otherwise choose again
+		// for each row, and then the limits would not limit anything.
 		rows, err := tx.Query(ctx, `
 			WITH active AS (
 				SELECT endpoint_id, count(*) AS n FROM deliveries
@@ -83,7 +85,7 @@ func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout ti
 					ELSE $2 END AS allowed
 				FROM endpoints e LEFT JOIN active ON active.endpoint_id = e.id
 				WHERE e.disabled_at IS NULL AND (e.resume_at IS NULL OR e.resume_at <= now())
-			), chosen AS (
+			), chosen AS MATERIALIZED (
 				SELECT due.id FROM ready CROSS JOIN LATERAL (
 					SELECT id, due_at, active + row_number() OVER (ORDER BY due_at, id) AS turn
 					FROM deliveries
@@ -94,9 +96,9 @@ func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout ti
 				ORDER BY turn, due_at
 				LIMIT greatest(0, $1 - (SELECT count(*) FROM deliveries WHERE state = 'queued'))
 			)
-			UPDATE deliveries SET state = 'queued', due_at = now() + $3
-			WHERE id IN (SELECT id FROM chosen) AND state = 'waiting'
-			RETURNING id`, limit, perEndpoint, timeout)
+			UPDATE deliveries d SET state = 'queued', due_at = now() + $3
+			FROM chosen WHERE d.id = chosen.id AND d.state = 'waiting'
+			RETURNING d.id`, limit, perEndpoint, timeout)
 		if err != nil {
 			return err
 		}
@@ -111,19 +113,25 @@ func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout ti
 // disabled, also catches an event that arrived at the same moment.
 func (s *Store) FailDisabled(ctx context.Context) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE deliveries SET state = 'failed', failed_at = now(), failure_reason = $1
-		WHERE state = 'waiting' AND id IN (
+		WITH stranded AS MATERIALIZED (
 			SELECT d.id FROM endpoints e JOIN deliveries d ON d.endpoint_id = e.id
 			WHERE e.disabled_at IS NOT NULL AND d.state = 'waiting' LIMIT 5000
-		) AND EXISTS (SELECT FROM endpoints e WHERE e.id = endpoint_id AND e.disabled_at IS NOT NULL)`, reasonDisabled)
+		)
+		UPDATE deliveries d SET state = 'failed', failed_at = now(), failure_reason = $1
+		FROM stranded, endpoints e
+		WHERE d.id = stranded.id AND d.state = 'waiting' AND e.id = d.endpoint_id AND e.disabled_at IS NOT NULL`, reasonDisabled)
 	return err
 }
 
 // Unqueue undoes QueueDue for deliveries whose messages could not be sent.
 func (s *Store) Unqueue(ctx context.Context, ids []int64) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE deliveries SET state = 'waiting', due_at = now()
-		WHERE id = ANY($1) AND state = 'queued'`, ids)
+		WITH unsent AS MATERIALIZED (
+			SELECT id FROM deliveries WHERE id = ANY($1) AND state = 'queued'
+			ORDER BY id FOR UPDATE -- the order Claim uses, which prevents deadlocks
+		)
+		UPDATE deliveries d SET state = 'waiting', due_at = now()
+		FROM unsent WHERE d.id = unsent.id`, ids)
 	return err
 }
 
@@ -140,14 +148,15 @@ func (s *Store) CountOverdue(ctx context.Context) (queued, overdue int, err erro
 // send their messages again.
 func (s *Store) Requeue(ctx context.Context, limit int, timeout time.Duration) ([]int64, error) {
 	rows, err := s.pool.Query(ctx, `
-		UPDATE deliveries SET due_at = now() + $2
-		WHERE id IN (
+		WITH overdue AS MATERIALIZED (
 			SELECT id FROM deliveries
 			WHERE state = 'queued' AND due_at <= now()
 			ORDER BY due_at LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		)
-		RETURNING id`, limit, timeout)
+		UPDATE deliveries d SET due_at = now() + $2
+		FROM overdue WHERE d.id = overdue.id
+		RETURNING d.id`, limit, timeout)
 	if err != nil {
 		return nil, err
 	}

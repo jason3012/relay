@@ -43,7 +43,7 @@ Terms used here are defined in the [glossary](../GLOSSARY.md).
 - **Known limit:** an abandoned endpoint keeps adding to the failed list. There is no automatic cleanup, and the README says so.
 
 ## Retry later responses
-- **What counts:** a 429 or 503 response with a valid `Retry-After` time. Without one, it is an ordinary failure.
+- **What counts:** a 429 or 503 response with a `Retry-After` time in the future, as seconds or a date. Without one, it is an ordinary failure.
 - **Who waits:** the whole endpoint. Its other deliveries wait and use up no attempts.
 - **How long:** as long as the endpoint asks, up to 10 hours. The delivery that got the response waits for its normal retry time if that is longer.
 - **Attempts:** the response uses one attempt of the delivery that got it, unless that delivery was a pause test.
