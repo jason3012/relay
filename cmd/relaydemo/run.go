@@ -396,7 +396,7 @@ func (r *runner) isolation() error {
 }
 
 func (r *runner) autoscaling() error {
-	r.result.Setup = "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. " +
+	r.result.Setup = "80,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. " +
 		"Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each."
 	if err := r.configure(100, 500, "worker.minReplicas=1", "worker.maxReplicas=8"); err != nil {
 		return err
@@ -404,7 +404,7 @@ func (r *runner) autoscaling() error {
 	if err := r.waitForWorkers(1, 3*time.Minute); err != nil {
 		return err
 	}
-	if err := r.post("send", Send{Events: 40000, Senders: 60, End: 100}); err != nil {
+	if err := r.post("send", Send{Events: 80000, Senders: 60, End: 100}); err != nil {
 		return err
 	}
 	began, last := time.Now(), 1
@@ -422,7 +422,7 @@ func (r *runner) autoscaling() error {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	s, err := r.settle(3*time.Minute, "")
+	s, err := r.settle(4*time.Minute, "")
 	if err != nil {
 		return err
 	}

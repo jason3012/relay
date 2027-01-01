@@ -35,6 +35,7 @@ Bugs from building the core that were hard to find or easy to repeat.
 - **Repeat rounds to see what one round hides.** One throughput round in three ran at about a third of the normal speed, and single runs never showed it.
 - **Postgres plans by its last row count, which can be badly out of date.** That was the cause of those slow rounds (issue #15). Each round empties the tables. When Postgres happened to count them while empty, every plan looked equally cheap, and it read whole tables or the wrong index until it counted again, up to a minute later. Checking every 5 seconds (`autovacuum_naptime`) fixes it. Forbidding full reads or planning every query anew did not: those rounds were still slow. A Relay that had already handled 100 events was not affected.
 - **Make chance happen on purpose.** Six ordinary rounds showed nothing. Forcing the count at a chosen moment showed the fault every time, and the measurement now does that before each round.
+- **A burst must outlast what it measures.** Once delivery got steadier, 40,000 events were finished before the eighth worker was needed, and the autoscaling measurement failed. It now sends 80,000.
 - **Measure on a quiet computer.** A game running beside Docker once made a build that takes seconds hang for 45 minutes. Check `uptime` first.
 
 ## Cluster
