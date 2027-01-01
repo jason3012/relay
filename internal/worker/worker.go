@@ -42,7 +42,7 @@ func (w *Worker) Run(ctx context.Context) {
 		// Receive only what can start now. A message held while waiting for a
 		// free slot would be hidden from workers that have one.
 		free := takeSlots(ctx, slots)
-		claims, err := w.receive(ctx, free)
+		claims, leaseEnd, err := w.receive(ctx, free)
 		for range free - len(claims) {
 			<-slots
 		}
@@ -53,7 +53,7 @@ func (w *Worker) Run(ctx context.Context) {
 		for _, c := range claims {
 			sending.Go(func() {
 				defer func() { <-slots }()
-				w.deliver(client, c)
+				w.deliver(client, c, leaseEnd)
 			})
 		}
 	}
@@ -77,13 +77,13 @@ func takeSlots(ctx context.Context, slots chan struct{}) int {
 	return queue.BatchSize
 }
 
-func (w *Worker) receive(ctx context.Context, max int) ([]store.Claim, error) {
+func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, leaseEnd time.Time, err error) {
 	if max == 0 {
-		return nil, nil
+		return nil, leaseEnd, nil
 	}
 	messages, err := w.Queue.Receive(ctx, max)
 	if err != nil || len(messages) == 0 {
-		return nil, err
+		return nil, leaseEnd, err
 	}
 	// From here on, finish even if the worker is told to stop, so that claimed
 	// deliveries are sent and not left for the scheduler to recover.
@@ -93,29 +93,34 @@ func (w *Worker) receive(ctx context.Context, max int) ([]store.Claim, error) {
 	for i, m := range messages {
 		ids[i] = m.DeliveryID
 	}
-	claims, err := w.Store.Claim(ctx, ids, w.Lease)
+	leaseEnd = time.Now().Add(w.Lease)
+	claims, err = w.Store.Claim(ctx, ids, w.Lease)
+	w.Store.DropIfFrozen(err)
 	if err != nil {
-		return nil, err
+		return nil, leaseEnd, err
 	}
 	// The claims are saved, so the messages have done their job. The stale
 	// ones go too. If this fails they come back later and are stale then.
 	if err := w.Queue.Delete(ctx, messages); err != nil {
 		w.Log.Warn("could not delete messages", "error", err)
 	}
-	return claims, nil
+	return claims, leaseEnd, nil
 }
 
-func (w *Worker) deliver(client *http.Client, c store.Claim) {
+func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.Timeout)
 	result := send(ctx, client, c)
 	cancel()
 
-	// Keep trying to record until the lease would end. After that the
+	// Keep trying to record until the lease ends. After that the
 	// scheduler treats the attempt as unknown and the delivery is sent again.
-	ctx, cancel = context.WithTimeout(context.Background(), w.Lease-w.Timeout)
+	ctx, cancel = context.WithDeadline(context.Background(), leaseEnd)
 	defer cancel()
 	for {
-		err := w.Store.Finish(ctx, c, result, w.Clock.Wait)
+		try, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := w.Store.Finish(try, c, result, w.Clock.Wait)
+		cancel()
+		w.Store.DropIfFrozen(err)
 		if err == nil {
 			return
 		}
@@ -144,8 +149,13 @@ func send(ctx context.Context, client *http.Client, c store.Claim) store.Result 
 		return failed(0, err)
 	}
 	defer res.Body.Close()
-	// Reading a short body lets the connection be used again.
-	io.CopyN(io.Discard, res.Body, 16<<10)
+	// After a 101 the body is the raw connection, which ignores ctx, and an
+	// endpoint could keep this worker reading forever. Relay never asks to
+	// switch protocols, so there is nothing to read.
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		// Reading a short body lets the connection be used again.
+		io.CopyN(io.Discard, res.Body, 16<<10)
+	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return failed(res.StatusCode, fmt.Errorf("endpoint answered %d", res.StatusCode))
 	}
@@ -178,6 +188,9 @@ func newClient(concurrency int) *http.Client {
 			MaxResponseHeaderBytes: 64 << 10,
 			DisableCompression:     true,
 			ForceAttemptHTTP2:      true,
+			// Many requests share one HTTP/2 connection. If it dies silently,
+			// each would time out until a ping finds out.
+			HTTP2: &http.HTTP2Config{SendPingTimeout: 5 * time.Second, PingTimeout: 5 * time.Second},
 		},
 		// Only a 2xx is a success, so a redirect is an answer, not a path to follow.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

@@ -27,7 +27,11 @@ type Scheduler struct {
 	QueueTimeout time.Duration
 }
 
-const interval = 100 * time.Millisecond
+const (
+	interval = 100 * time.Millisecond
+	// stepTimeout keeps a frozen connection from stopping all later work.
+	stepTimeout = 5 * time.Second
+)
 
 // Run works until ctx ends. Errors are logged and retried on the next round,
 // because everything left undone is still in Postgres.
@@ -43,7 +47,11 @@ func (s *Scheduler) Run(ctx context.Context) {
 			{"resend lost messages", s.resendLost},
 			{"queue due deliveries", s.queueDue},
 		} {
-			if err := step.run(ctx); err != nil && ctx.Err() == nil {
+			stepCtx, cancel := context.WithTimeout(ctx, stepTimeout)
+			err := step.run(stepCtx)
+			cancel()
+			s.Store.DropIfFrozen(err)
+			if err != nil && ctx.Err() == nil {
 				s.Log.Error("scheduler step failed", "step", step.name, "error", err)
 			}
 		}
@@ -114,6 +122,9 @@ func (s *Scheduler) send(ctx context.Context, ids []int64) error {
 	}
 	wg.Wait()
 	if len(unsent) > 0 {
+		// ctx may be the reason they were not sent.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
 		if err := s.Store.Unqueue(ctx, unsent); err != nil {
 			return err
 		}

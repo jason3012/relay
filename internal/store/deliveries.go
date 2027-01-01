@@ -52,16 +52,20 @@ func (s *Store) QueueDue(ctx context.Context, limit int, timeout time.Duration) 
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(7283002)`).Scan(&leader); err != nil || !leader {
 			return err
 		}
+		// MATERIALIZED matters. Without it Postgres may run the subquery once per
+		// row, and each run skips the rows already locked and finds new ones, so
+		// the limit would not limit anything.
 		rows, err := tx.Query(ctx, `
-			UPDATE deliveries SET state = 'queued', due_at = now() + $2
-			WHERE id IN (
+			WITH due AS MATERIALIZED (
 				SELECT id FROM deliveries
 				WHERE state = 'waiting' AND due_at <= now()
 				ORDER BY due_at
 				LIMIT greatest(0, $1 - (SELECT count(*) FROM deliveries WHERE state = 'queued'))
 				FOR UPDATE SKIP LOCKED
 			)
-			RETURNING id`, limit, timeout)
+			UPDATE deliveries d SET state = 'queued', due_at = now() + $2
+			FROM due WHERE d.id = due.id
+			RETURNING d.id`, limit, timeout)
 		if err != nil {
 			return err
 		}
@@ -74,8 +78,12 @@ func (s *Store) QueueDue(ctx context.Context, limit int, timeout time.Duration) 
 // Unqueue undoes QueueDue for deliveries whose messages could not be sent.
 func (s *Store) Unqueue(ctx context.Context, ids []int64) error {
 	_, err := s.pool.Exec(ctx, `
-		UPDATE deliveries SET state = 'waiting', due_at = now()
-		WHERE id = ANY($1) AND state = 'queued'`, ids)
+		WITH unsent AS MATERIALIZED (
+			SELECT id FROM deliveries WHERE id = ANY($1) AND state = 'queued'
+			ORDER BY id FOR UPDATE -- the order Claim uses, which prevents deadlocks
+		)
+		UPDATE deliveries d SET state = 'waiting', due_at = now()
+		FROM unsent WHERE d.id = unsent.id`, ids)
 	return err
 }
 
@@ -92,14 +100,15 @@ func (s *Store) CountOverdue(ctx context.Context) (queued, overdue int, err erro
 // send their messages again.
 func (s *Store) Requeue(ctx context.Context, limit int, timeout time.Duration) ([]int64, error) {
 	rows, err := s.pool.Query(ctx, `
-		UPDATE deliveries SET due_at = now() + $2
-		WHERE id IN (
+		WITH overdue AS MATERIALIZED (
 			SELECT id FROM deliveries
 			WHERE state = 'queued' AND due_at <= now()
 			ORDER BY due_at LIMIT $1
 			FOR UPDATE SKIP LOCKED
 		)
-		RETURNING id`, limit, timeout)
+		UPDATE deliveries d SET due_at = now() + $2
+		FROM overdue WHERE d.id = overdue.id
+		RETURNING d.id`, limit, timeout)
 	if err != nil {
 		return nil, err
 	}

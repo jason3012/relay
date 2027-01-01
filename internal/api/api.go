@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jason3012/relay/internal/store"
@@ -62,7 +64,10 @@ func requireKey(apiKey string, next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "missing or wrong API key")
 			return
 		}
-		next.ServeHTTP(w, r)
+		// Answer "not confirmed" rather than hang if the database freezes.
+		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
