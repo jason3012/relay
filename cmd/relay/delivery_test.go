@@ -195,7 +195,7 @@ func TestWorkerKilledAfterSendingBeforeRecording(t *testing.T) {
 }
 
 func TestNothingIsLostWhenProcessesAreKilledRepeatedly(t *testing.T) {
-	r := newRelay(t, map[string]string{"RELAY_CLOCK_SPEED": "50", "RELAY_TIMEOUT": "500ms", "RELAY_LEASE": "1s"})
+	r := newRelay(t, map[string]string{"RELAY_CLOCK_SPEED": "50", "RELAY_ENDPOINT_LIMIT": "50", "RELAY_TIMEOUT": "500ms", "RELAY_LEASE": "1s"})
 	rec := newReceiver(t, func(_ int, _ http.ResponseWriter, r *http.Request) { sleep(r.Context(), 20*time.Millisecond) })
 	r.endpoint(rec.URL)
 	ids := r.send(1500)
@@ -239,7 +239,7 @@ func TestStoppedWorkerFinishesWhatItStarted(t *testing.T) {
 // With no workers the backlog stays in Postgres, and waiting longer than the
 // queue timeout does not add messages for deliveries that already have one.
 func TestBacklogStaysCappedWithoutRepeatQueuing(t *testing.T) {
-	r := newRelay(t, map[string]string{"RELAY_QUEUE_CAP": "20", "RELAY_QUEUE_TIMEOUT": "300ms"})
+	r := newRelay(t, map[string]string{"RELAY_QUEUE_CAP": "20", "RELAY_ENDPOINT_LIMIT": "100", "RELAY_QUEUE_TIMEOUT": "300ms"})
 	rec := newReceiver(t, nil)
 	r.endpoint(rec.URL)
 	ids := r.send(60)
@@ -260,7 +260,7 @@ func TestBacklogStaysCappedWithoutRepeatQueuing(t *testing.T) {
 }
 
 func TestLosingTheWholeQueueLosesNothing(t *testing.T) {
-	r := newRelay(t, nil)
+	r := newRelay(t, map[string]string{"RELAY_ENDPOINT_LIMIT": "100"})
 	rec := newReceiver(t, nil)
 	r.endpoint(rec.URL)
 	ids := r.send(50)

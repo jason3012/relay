@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -47,12 +46,13 @@ func TestKilledAPILosesNoConfirmedEvent(t *testing.T) {
 				}
 			})
 		}
-		time.Sleep(300 * time.Millisecond)
+		r.eventually("enough events to prove something", func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(confirmed) >= 200*(round+1)
+		})
 		api.kill()
 		senders.Wait()
-	}
-	if len(confirmed) < 100 {
-		t.Fatalf("only %d events confirmed, too few to prove anything", len(confirmed))
 	}
 	t.Logf("%d events confirmed, %d requests cut off by a kill", len(confirmed), unconfirmed)
 

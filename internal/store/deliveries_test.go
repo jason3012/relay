@@ -8,12 +8,16 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jason3012/relay/internal/health"
 	"github.com/jason3012/relay/internal/store"
 )
 
 const minute = time.Minute
 
-func retryNow(int) (time.Duration, bool) { return 0, true }
+var retryNow = store.Rules{
+	RetryWait: func(int) (time.Duration, bool) { return 0, true },
+	Health:    health.Policy{Limit: 1000, Shorten: func(d time.Duration) time.Duration { return d }},
+}
 
 func addDeliveries(t *testing.T, s *store.Store, n int) (eventIDs []string) {
 	t.Helper()
@@ -38,7 +42,7 @@ func addDeliveries(t *testing.T, s *store.Store, n int) (eventIDs []string) {
 
 func queueDue(t *testing.T, s *store.Store, limit int) []int64 {
 	t.Helper()
-	ids, err := s.QueueDue(context.Background(), limit, minute)
+	ids, err := s.QueueDue(context.Background(), limit, 1000, minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +135,7 @@ func TestSchedulersRunningTogetherShareOneCap(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			for range 10 {
-				if _, err := s.QueueDue(ctx, 20, minute); err != nil {
+				if _, err := s.QueueDue(ctx, 20, 1000, minute); err != nil {
 					t.Error(err)
 				}
 			}
@@ -140,5 +144,81 @@ func TestSchedulersRunningTogetherShareOneCap(t *testing.T) {
 	wg.Wait()
 	if queued, _, err := s.CountOverdue(ctx); err != nil || queued != 20 {
 		t.Errorf("%d queued, error %v, want 20", queued, err)
+	}
+}
+
+func TestNoEndpointGetsMoreThanItsLimitOrTheWholeQueue(t *testing.T) {
+	s, ctx := open(t), context.Background()
+	addDeliveries(t, s, 100)
+	for i := range 5 {
+		id := fmt.Sprint("quiet-", i)
+		if _, err := s.PutCustomer(ctx, id, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.CreateEndpoint(ctx, id, "https://example.com", []string{"*"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.AcceptEvent(ctx, id, "k", "a", []byte("1")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Six slots for six endpoints, and one has 100 older deliveries waiting.
+	first, err := s.QueueDue(ctx, 6, 4, minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := s.Claim(ctx, first, minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoints := map[string]bool{}
+	for _, c := range claims {
+		endpoints[c.EndpointID] = true
+	}
+	if len(endpoints) != 6 {
+		t.Errorf("six slots went to %d endpoints, want 6", len(endpoints))
+	}
+	// One is being sent, so the busy endpoint may have three more.
+	for _, want := range []int{3, 0} {
+		ids, err := s.QueueDue(ctx, 100, 4, minute)
+		if err != nil || len(ids) != want {
+			t.Errorf("queued %d, error %v, want %d", len(ids), err, want)
+		}
+	}
+}
+
+// After a large replay every delivery is due at the same moment. A plan that
+// has to sort them, or read the table once per endpoint, takes seconds, and
+// then nobody's deliveries are queued.
+func TestQueuingStaysFastBesideAHugeReplay(t *testing.T) {
+	s, url := openURL(t)
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	for _, sql := range []string{`
+		INSERT INTO customers (id, name) VALUES ('c', 'c');
+		INSERT INTO endpoints (id, customer_id, url, secret, event_types)
+			SELECT 'ep_' || i, 'c', 'https://example.com', '', '{*}' FROM generate_series(1, 2000) i;
+		INSERT INTO events (id, customer_id, key, type, data)
+			SELECT 'evt_' || i, 'c', i, 'a', '1' FROM generate_series(1, 100000) i;
+		INSERT INTO deliveries (event_id, endpoint_id) SELECT id, 'ep_1' FROM events;
+		INSERT INTO deliveries (event_id, endpoint_id) VALUES ('evt_1', 'ep_2')`,
+		`VACUUM ANALYZE`} {
+		if _, err := conn.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	began := time.Now()
+	ids, err := s.QueueDue(ctx, 1000, 10, minute)
+	took := time.Since(began)
+	if err != nil || len(ids) != 11 {
+		t.Errorf("queued %d, error %v, want 10 and 1", len(ids), err)
+	}
+	t.Logf("took %v", took)
+	if took > time.Second {
+		t.Errorf("took %v", took)
 	}
 }
