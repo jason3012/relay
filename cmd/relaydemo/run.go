@@ -3,15 +3,21 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 )
 
@@ -50,7 +56,13 @@ type runner struct {
 	result *Result
 }
 
-func run(names []string) error {
+// acting is shared by everything a run does to Relay. When the run ends or is
+// stopped, what it was doing finishes first, and it can't do anything more.
+var acting sync.RWMutex
+
+// run always puts Relay back to its safe settings, also when it fails or is
+// stopped with Ctrl-C.
+func run(names []string) (err error) {
 	if _, err := os.Stat("charts/relay"); err != nil {
 		return fmt.Errorf("run this from the root of the repository")
 	}
@@ -64,6 +76,35 @@ func run(names []string) error {
 			names = append(names, s.name)
 		}
 	}
+	signal.Ignore(syscall.SIGPIPE) // the reset must run even when nobody can read the output
+	stopped := make(chan os.Signal, 1)
+	signal.Notify(stopped, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	finished, halted := make(chan error, 1), false
+	go func() { finished <- runAll(names) }()
+	select {
+	case err = <-finished:
+	case <-stopped:
+		err, halted = errors.New("stopped"), true
+	}
+	fmt.Println("\nputting back the normal settings")
+	acting.Lock() // kept until the program ends
+	// In its own process group, a second Ctrl-C doesn't reach it.
+	reset := exec.Command("scripts/reset.sh")
+	reset.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, resetErr := reset.CombinedOutput()
+	if resetErr != nil {
+		resetErr = fmt.Errorf("could not put back the normal settings, run `make up`: %w\n%s", resetErr, out)
+	}
+	if halted {
+		// The demo program in the cluster would go on sending its burst.
+		if out, err := exec.Command("kubectl", "rollout", "restart", "deployment/demo").CombinedOutput(); err != nil {
+			resetErr = errors.Join(resetErr, fmt.Errorf("stop the burst: %w\n%s", err, out))
+		}
+	}
+	return errors.Join(err, resetErr)
+}
+
+func runAll(names []string) error {
 	results := map[string]*Result{}
 	if data, err := os.ReadFile(resultsFile); err == nil {
 		if err := json.Unmarshal(data, &results); err != nil {
@@ -125,7 +166,7 @@ func (r *runner) demo() error {
 	}{
 		{4 * time.Second, func() error { return r.mode(3, 10, down, "14 more endpoints go down") }},
 		{6 * time.Second, func() error { return r.kill("relay worker", 2) }},
-		{9 * time.Second, func() error { return r.kill("relay scheduler", 1) }},
+		{9 * time.Second, func() error { return r.kill("relay scheduler", 2) }},
 		{12 * time.Second, func() error { return r.kill("elasticmq", 9) }},
 		{16 * time.Second, func() error { return r.kill("postgres", 99) }},
 		{24 * time.Second, func() error { return r.kill("relay api", 2) }},
@@ -158,22 +199,128 @@ func (r *runner) demo() error {
 }
 
 func (r *runner) throughput() error {
+	const rounds, workers, perWorker = 3, 4, 200
 	r.result.Setup = "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. " +
-		"Endpoints answer within 20 ms. 4 workers."
-	if err := r.configure(100, 20, "worker.minReplicas=4", "worker.maxReplicas=4"); err != nil {
-		return err
+		"Endpoints answer within 20 ms. 4 workers. " +
+		"Each number is the median of 3 rounds, with the lowest and highest in brackets. " +
+		"The other rows show what was busy and what was waiting during the rounds."
+	var perSecond, cpus, postgres, scheduler, pickup, slots, queued []float64
+	for i := range rounds {
+		if err := r.configure(100, 20, "worker.minReplicas=4", "worker.maxReplicas=4"); err != nil {
+			return err
+		}
+		before, err := readUsage()
+		if err != nil {
+			return err
+		}
+		// Reading took a few idle seconds, which are not part of the run.
+		idle := time.Since(before.at)
+		if err := r.post("send", Send{Events: 40000, Senders: 60, End: 100}); err != nil {
+			return err
+		}
+		s, err := r.settle(3*time.Minute, "")
+		if err != nil {
+			return err
+		}
+		after, err := readUsage()
+		if err != nil {
+			return err
+		}
+		took := (after.at.Sub(before.at) - idle).Seconds()
+		sending, err := prometheus(fmt.Sprintf("avg_over_time(sum(relay_worker_sending)[%.0fs:5s])", took))
+		if err != nil {
+			return err
+		}
+		inQueue, err := prometheus(fmt.Sprintf(`avg_over_time(max(relay_deliveries{state="queued"})[%.0fs:5s])`, took))
+		if err != nil {
+			return err
+		}
+		// The middle half only: before the burst, a worker's pickup includes
+		// waiting for the first message.
+		picking, err := prometheus(fmt.Sprintf("sum(rate(relay_worker_pickup_seconds_sum[%.0fs] offset %.0fs))", took/2, took/4+time.Since(after.at).Seconds()))
+		if err != nil {
+			return err
+		}
+		r.result.Stats[fmt.Sprintf("round %d", i+1)] = s
+		perSecond = append(perSecond, s.PerSecond)
+		cpus = append(cpus, (after.cpus-before.cpus)/took)
+		postgres = append(postgres, (after.postgres-before.postgres)/took)
+		scheduler = append(scheduler, (after.scheduler-before.scheduler)/took)
+		pickup = append(pickup, 100*picking/workers)
+		slots = append(slots, 100*sending/(workers*perWorker))
+		queued = append(queued, inQueue)
 	}
-	if err := r.post("send", Send{Events: 40000, Senders: 60, End: 100}); err != nil {
-		return err
-	}
-	s, err := r.settle(3*time.Minute, "")
-	if err != nil {
-		return err
-	}
-	r.result.Stats["all"] = s
-	r.row("Deliveries per second, median", "%s", thousands(int(s.PerSecond)))
-	r.row("Deliveries made", "%s", thousands(s.Delivered))
+	r.row("Deliveries per second", "%s", spread(perSecond, "%.0f", ""))
+	r.row("CPUs in use, all of Docker", "%s", spread(cpus, "%.1f", fmt.Sprintf(" of %s", output("docker", "info", "--format", "{{.NCPU}}"))))
+	r.row("CPUs in use, Postgres", "%s", spread(postgres, "%.1f", ""))
+	r.row("Schedulers working, of 2", "%s", spread(scheduler, "%.1f", ""))
+	r.row("Messages waiting in the queue, of at most 1,000", "%s", spread(queued, "%.0f", ""))
+	r.row("Time each worker spent picking up messages, mid-round", "%s", spread(pickup, "%.0f", "%"))
+	r.row("Worker slots in use", "%s", spread(slots, "%.0f", "%"))
 	return nil
+}
+
+// usage is what has been used since the start, in seconds.
+type usage struct {
+	at                        time.Time
+	cpus, postgres, scheduler float64
+}
+
+func readUsage() (u usage, err error) {
+	u.at = time.Now()
+	stat, err := exec.Command("docker", "exec", "relay-control-plane", "head", "-n1", "/proc/stat").Output()
+	if err != nil {
+		return u, fmt.Errorf("read CPU use: %w", err)
+	}
+	var user, nice, system, idle, wait, irq, soft float64
+	if _, err := fmt.Sscanf(string(stat), "cpu %f %f %f %f %f %f %f", &user, &nice, &system, &idle, &wait, &irq, &soft); err != nil {
+		return u, fmt.Errorf("read CPU use: %w", err)
+	}
+	u.cpus = (user + nice + system + irq + soft) / 100
+	stat, err = exec.Command("kubectl", "exec", "postgres-0", "--", "cat", "/sys/fs/cgroup/cpu.stat").Output()
+	if err != nil {
+		return u, fmt.Errorf("read Postgres CPU use: %w", err)
+	}
+	if _, err := fmt.Sscanf(string(stat), "usage_usec %f", &u.postgres); err != nil {
+		return u, fmt.Errorf("read Postgres CPU use: %w", err)
+	}
+	u.postgres /= 1e6
+	// Prometheus looks every 5 seconds, so let it catch up.
+	time.Sleep(6 * time.Second)
+	u.scheduler, err = prometheus("sum(relay_scheduler_round_seconds_sum)")
+	return u, err
+}
+
+// prometheus returns a query's single number.
+func prometheus(query string) (float64, error) {
+	res, err := http.Get("http://localhost:19090/api/v1/query?query=" + url.QueryEscape(query))
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	var body struct {
+		Data struct {
+			Result []struct{ Value [2]any }
+		}
+	}
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		return 0, err
+	}
+	if len(body.Data.Result) != 1 {
+		return 0, fmt.Errorf("Prometheus has no answer for %s", query)
+	}
+	text, _ := body.Data.Result[0].Value[1].(string)
+	return strconv.ParseFloat(text, 64)
+}
+
+// spread formats the median, with the lowest and highest when there are more.
+func spread(values []float64, format, unit string) string {
+	slices.Sort(values)
+	text := fmt.Sprintf(format, values[len(values)/2]) + unit
+	if len(values) > 1 {
+		text += fmt.Sprintf(" ("+format+" to "+format+")", values[0], values[len(values)-1])
+	}
+	return text
 }
 
 func (r *runner) latency() error {
@@ -195,11 +342,11 @@ func (r *runner) latency() error {
 }
 
 func (r *runner) isolation() error {
-	const customers, broken, pairs = 50, 10, 3
+	const customers, broken, pairs = 50, 10, 5
 	r.result.Setup = "100 events a second for 30 seconds, for 50 customers with 2 endpoints each. " +
 		"In every second round, 10 customers' endpoints are broken: half answer 500 and half never answer. " +
 		"Only the 40 healthy customers are measured. 2 workers. " +
-		"Each number is the median of 3 rounds, with the lowest and highest in brackets, " +
+		"Each number is the median of 5 rounds, with the lowest and highest in brackets, " +
 		"because one short stall of a shared computer can decide the slowest 1% of a round."
 	names := []string{"All endpoints healthy", "20% of endpoints broken"}
 	rounds := map[string][]*Stats{}
@@ -278,12 +425,7 @@ func (r *runner) latencyRows(prefix string, rounds ...*Stats) {
 		for _, s := range rounds {
 			millis = append(millis, s.LatencyMillis[q.key])
 		}
-		slices.Sort(millis)
-		text := fmt.Sprintf("%.0f ms", millis[len(millis)/2])
-		if len(millis) > 1 {
-			text += fmt.Sprintf(" (%.0f to %.0f)", millis[0], millis[len(millis)-1])
-		}
-		r.row(prefix+q.name, "%s", text)
+		r.row(prefix+q.name, "%s", spread(millis, "%.0f", " ms"))
 	}
 }
 
@@ -345,6 +487,8 @@ func (r *runner) mode(first, end int, m Mode, what string) error {
 
 // kill sends SIGKILL, so nothing gets the chance to clean up.
 func (r *runner) kill(process string, most int) error {
+	acting.RLock()
+	defer acting.RUnlock()
 	out, err := exec.Command("docker", "exec", "relay-control-plane", "sh", "-c",
 		fmt.Sprintf(`pids=$(pgrep -f '^(/[^ ]*/)?%s' | head -n %d); [ -n "$pids" ] && kill -9 $pids && echo $pids | wc -w`, process, most)).CombinedOutput()
 	if err != nil {
@@ -401,6 +545,8 @@ func workers() (int, error) {
 }
 
 func (r *runner) post(path string, body any) error {
+	acting.RLock()
+	defer acting.RUnlock()
 	data, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -431,6 +577,8 @@ func get(path string, out any) error {
 }
 
 func command(name string, args ...string) error {
+	acting.RLock()
+	defer acting.RUnlock()
 	if out, err := exec.Command(name, args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %w\n%s", name, err, out)
 	}

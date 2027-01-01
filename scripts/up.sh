@@ -35,6 +35,7 @@ done
 kubectl rollout status statefulset/postgres --timeout 5m
 kubectl rollout status deployment/sqs --timeout 5m
 
+scripts/unstick.sh
 # The image name never changes, so the build's ID is what restarts the pods.
 helm upgrade --install relay charts/relay --set api.nodePort=30080 \
   --set-string imageID="$(docker image inspect relay:dev --format '{{.Id}}')" \

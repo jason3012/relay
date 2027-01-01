@@ -47,6 +47,7 @@ state_is() { call "$1" 200 GET "/customers/$customer/events/$event" && jq -e --a
 drive() {
   doctor
   mkdir -p "$evidence"
+  trap 'result=$?; scripts/reset.sh || { echo "could not put back the normal settings, run make up" >&2; exit 1; }; exit $result' EXIT
   helm upgrade relay charts/relay --reset-then-reuse-values --wait --timeout 3m \
     --set clockSpeed=1 --set allowPrivateAddresses=10.96.0.0/12 >/dev/null
   kubectl exec postgres-0 -- psql -U relay -qc 'SET client_min_messages = warning' -c 'TRUNCATE customers CASCADE'

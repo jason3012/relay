@@ -89,6 +89,7 @@ func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, le
 	if max == 0 {
 		return nil, leaseEnd, nil
 	}
+	began := time.Now()
 	messages, err := w.Queue.Receive(ctx, max)
 	if err != nil || len(messages) == 0 {
 		return nil, leaseEnd, err
@@ -112,6 +113,7 @@ func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, le
 	if err := w.Queue.Delete(ctx, messages); err != nil {
 		w.Log.Warn("could not delete messages", "error", err)
 	}
+	metrics.PickupSeconds.Observe(time.Since(began).Seconds())
 	return claims, leaseEnd, nil
 }
 
