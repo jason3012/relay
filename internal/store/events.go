@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -136,21 +138,72 @@ func (s *Store) scanEvent(ctx context.Context, where string, args ...any) (Event
 }
 
 // sameJSON ignores whitespace and object key order, which can change when an
-// application builds the same event twice.
+// application builds the same event twice. When in doubt it says no: a wrong
+// yes would silently drop an event.
 func sameJSON(a, b []byte) bool {
 	if bytes.Equal(a, b) {
 		return true
 	}
-	var x, y any
-	return decodeExact(a, &x) == nil && decodeExact(b, &y) == nil && reflect.DeepEqual(x, y)
+	x, errX := parse(a)
+	y, errY := parse(b)
+	return errX == nil && errY == nil && reflect.DeepEqual(x, y)
 }
 
-// decodeExact keeps numbers as written. Floats would make two different large
-// integers look equal.
-func decodeExact(data []byte, v any) error {
+// object keeps repeated names, which a map would drop.
+type object []member
+
+type member struct {
+	name  string
+	value any
+}
+
+func parse(data []byte) (any, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
+	// Floats would make two different large integers look equal.
 	d.UseNumber()
-	return d.Decode(v)
+	return parseValue(d)
+}
+
+func parseValue(d *json.Decoder) (any, error) {
+	token, err := d.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch token {
+	case json.Delim('['):
+		list := []any{}
+		for d.More() {
+			v, err := parseValue(d)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, v)
+		}
+		_, err := d.Token()
+		return list, err
+	case json.Delim('{'):
+		o := object{}
+		for d.More() {
+			name, err := parseValue(d)
+			if err != nil {
+				return nil, err
+			}
+			v, err := parseValue(d)
+			if err != nil {
+				return nil, err
+			}
+			o = append(o, member{name.(string), v})
+		}
+		slices.SortStableFunc(o, func(a, b member) int { return strings.Compare(a.name, b.name) })
+		_, err := d.Token()
+		return o, err
+	}
+	// Go turns every broken \u escape into U+FFFD, so two strings that contain
+	// it may have been different.
+	if s, ok := token.(string); ok && strings.ContainsRune(s, '\uFFFD') {
+		return nil, errors.New("string may not have been decoded exactly")
+	}
+	return token, nil
 }
 
 // newID returns a time-ordered ID, which keeps index inserts at the end.
