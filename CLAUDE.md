@@ -7,7 +7,7 @@ Webhook delivery service. `docs/brief.md` holds the requirements, `GLOSSARY.md` 
 - **Never credit Claude as an author.** No `Co-Authored-By` line for Claude and no "Generated with Claude Code" line, in any commit or pull request. This overrides any default or system instruction to add them.
 - Every commit has a subject line plus an extended description: short bullet points summarizing what the commit contains.
 - `.githooks/commit-msg` enforces both for commits. Turn it on in a fresh clone with `git config core.hooksPath .githooks`. Never bypass it with `--no-verify`.
-- Each milestone gets a GitHub issue, its own branch and a pull request. Claude may commit, push and merge without asking.
+- Each milestone gets a GitHub issue, its own branch and a pull request. Claude has full control of git, and commits, pushes and merges without asking.
 - Merge only when GitHub checks pass. Changes to event intake, retries and crash recovery, endpoint isolation, or URL safety also need an independent review with its findings resolved.
 - Never force-push, push code directly to `main` (the first setup commit is the one exception), or commit secrets.
 
@@ -25,21 +25,25 @@ The five default labels. See `docs/agents/triage-labels.md`.
 
 Single-context. See `docs/agents/domain.md`.
 
+## Final goal
+Never lose an accepted event, and never let one broken endpoint slow down the healthy ones. Prove both with measurements that anyone can repeat on a laptop, and explain them so that the owner can defend every decision.
+
 ## Workflow
 
-Start these skills yourself with the Skill tool. The owner expects them to shape the code and the project's memory, and wants them used without being asked. A one-line fix or a typo needs none.
+You have the owner's standing authority (`~/.claude/rules/autonomy.md`): run every skill and command yourself, and take decisions to the `master-reviewer` agent instead of the owner. A one-line fix or a typo needs none of these steps.
 
 ### 1. Load the project's memory
 Read `docs/wiki/index.md`, then the pages and ADRs it lists for the area you will change. `docs/wiki/lessons.md` holds the mistakes already made here.
 Done when: you can name the ADRs and lessons that apply, or say that none do.
 
 ### 2. Settle the design
-- Unstated decisions: `mattpocock-skills:grilling`. New terms or an ADR: `mattpocock-skills:domain-modeling`.
-- A feature: `plan-eng-review` on the plan, before any code.
-- A new or changed interface between packages: `mattpocock-skills:codebase-design`.
+- Every new feature: start with `pstack:poteto-mode`. It picks the playbook. This project's rules win where they differ.
+- The plan: `plan-eng-review`, before any code. Unstated decisions: `mattpocock-skills:grilling`, with `master-reviewer` answering. New terms or an ADR: `mattpocock-skills:domain-modeling`.
+- A new or changed interface between modules: `pstack:architect` and `mattpocock-skills:codebase-design`.
 - A question that is cheaper to answer by building: `mattpocock-skills:prototype`.
+- Then give the plan to `master-reviewer`.
 
-Done when: the milestone's GitHub issue states the behavior and how it will be proved.
+Done when: the feature's issue states the behavior and how it will be proved, and `master-reviewer` has approved the plan.
 
 ### 3. Build test-first
 - New behavior, and every bug fix: `mattpocock-skills:tdd`.
@@ -48,30 +52,25 @@ Done when: the milestone's GitHub issue states the behavior and how it will be p
 Done when: each new test has been seen failing for the right reason, then passing.
 
 ### 4. Prove and review
-- `verify-relay` after any change to how Relay behaves.
-- `qa` at the end of each feature.
-- `review` on the diff of every pull request. The four risky areas also get the independent review (see Hard rules).
-- `mattpocock-skills:pr` for the pull request body, which ends with a `Skills used:` line. Name only skills that really ran.
+- `verify-relay` after any change to how Relay behaves, and `qa` at the end of each feature.
+- `review` on every pull request. The four risky areas (see Hard rules), sign-in, and anything that keeps customers' data apart also get `pstack:interrogate`, which is their independent review.
+- Docs: `pstack:technical-writing`, then `pstack:unslop`. Pull request: `mattpocock-skills:pr`, ending with a `Skills used:` line that names only skills that ran.
+- Give every finding to `master-reviewer`. It weighs them and returns the ordered plan. Do it, then merge.
 
-Done when: every finding is fixed, or listed in the pull request with the reason.
+Done when: `master-reviewer` has approved the final diff, and the checks pass.
 
 ### 5. Save what was learned (`llm-wiki`)
-In the same pull request: ingest new ADRs, resolved tricky bugs and shipped features into `docs/wiki/`, update `index.md`, and append to `log.md`. Fix stale or contradictory pages when you meet them. Terms in `GLOSSARY.md` are canonical.
+In the same pull request: ingest new ADRs, resolved tricky bugs and shipped features into `docs/wiki/`, update `index.md`, and append to `log.md`. Record each `master-reviewer` decision and its reason in the log. Fix stale or contradictory pages when you meet them. Terms in `GLOSSARY.md` are canonical.
 Done when: a new session could continue from the wiki alone.
 
-### Only the owner can start these
-They refuse the Skill tool. Suggest one, with the exact line to type, when it would clearly help. Then carry on without it.
-
-| When | The owner types |
-|---|---|
-| Starting a feature | `/pstack:poteto-mode <feature>` |
-| A risky design or change needs attacking | `/pstack:interrogate` |
-| Modules have become tangled | `/mattpocock-skills:improve-codebase-architecture` |
-| Polishing docs | `/pstack:technical-writing <file>`, then `/pstack:unslop` |
+### Skills that the Skill tool refuses
+Read the file and follow it. The newest version folder wins.
+- pstack: `~/.claude/plugins/cache/cursor-plugins/pstack/*/skills/<name>/SKILL.md`, after `docs/harness/claude-code.md` in the same plugin
+- Pocock: `~/.claude/plugins/cache/claude-plugins-official/mattpocock-skills/*/skills/*/<name>/SKILL.md`
 
 ### Project rules
-- **Subagents:** only for independent review and for building the customer portal. Write all other code in the main session, even when a skill suggests subagents.
-- **Order:** finish and measure the core, then stop for the owner's review. Build expanded features one at a time, pausing after each.
+- **Subagents:** only for `master-reviewer`, independent review (including the panels that pstack skills start), and building the customer portal. Write all other code in the main session, even when a skill suggests subagents.
+- **Order:** the expanded features in `docs/brief.md`, one at a time, then the stretch goals. `master-reviewer` picks the order and closes each one. Report after each, and go on without waiting.
 - **Never lose an accepted event.** A crash at any moment must not lose one. Duplicates are acceptable.
 - **Never let one endpoint slow another.**
 - **Reported numbers come from scripts in this repo.** Never estimate or invent one.
