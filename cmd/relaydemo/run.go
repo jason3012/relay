@@ -396,42 +396,39 @@ func (r *runner) isolation() error {
 }
 
 func (r *runner) autoscaling() error {
+	const rounds, most = 3, 8
 	r.result.Setup = "80,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. " +
-		"Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each."
-	if err := r.configure(100, 500, "worker.minReplicas=1", "worker.maxReplicas=8"); err != nil {
-		return err
-	}
-	if err := r.waitForWorkers(1, 3*time.Minute); err != nil {
-		return err
-	}
-	if err := r.post("send", Send{Events: 80000, Senders: 60, End: 100}); err != nil {
-		return err
-	}
-	began, last := time.Now(), 1
-	for last < 8 {
-		n, err := workers()
+		"Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each. " +
+		"Each number is the median of 3 rounds, with the lowest and highest in brackets."
+	var up, down []float64
+	for i := range rounds {
+		if err := r.configure(100, 500, "worker.minReplicas=1", fmt.Sprintf("worker.maxReplicas=%d", most)); err != nil {
+			return err
+		}
+		if err := r.waitForWorkers(1, 3*time.Minute); err != nil {
+			return err
+		}
+		if err := r.post("send", Send{Events: 80000, Senders: 60, End: 100}); err != nil {
+			return err
+		}
+		began := time.Now()
+		if err := r.waitForWorkers(most, 2*time.Minute); err != nil {
+			return err
+		}
+		up = append(up, time.Since(began).Seconds())
+		s, err := r.settle(4*time.Minute, "")
 		if err != nil {
 			return err
 		}
-		if n > last {
-			r.row(fmt.Sprintf("Burst to %d workers ready", n), "%.0f s", time.Since(began).Seconds())
-			last = n
+		r.result.Stats[fmt.Sprintf("round %d", i+1)] = s
+		emptied := time.Now()
+		if err := r.waitForWorkers(1, 5*time.Minute); err != nil {
+			return err
 		}
-		if time.Since(began) > 2*time.Minute {
-			return fmt.Errorf("only reached %d of 8 workers", last)
-		}
-		time.Sleep(250 * time.Millisecond)
+		down = append(down, time.Since(emptied).Seconds())
 	}
-	s, err := r.settle(4*time.Minute, "")
-	if err != nil {
-		return err
-	}
-	r.result.Stats["all"] = s
-	emptied := time.Now()
-	if err := r.waitForWorkers(1, 5*time.Minute); err != nil {
-		return err
-	}
-	r.row("Last delivery to 1 worker", "%.0f s", time.Since(emptied).Seconds())
+	r.row(fmt.Sprintf("From the burst to %d workers ready", most), "%s", spread(up, "%.0f", " s"))
+	r.row("From the last delivery to 1 worker", "%s", spread(down, "%.0f", " s"))
 	return nil
 }
 
