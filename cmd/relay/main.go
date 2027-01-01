@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jason3012/relay/internal/api"
+	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/queue"
 	"github.com/jason3012/relay/internal/retry"
 	"github.com/jason3012/relay/internal/scheduler"
@@ -59,12 +60,16 @@ func runAPI(ctx context.Context, log *slog.Logger, s *store.Store) error {
 	if len(key) < 16 {
 		return errors.New("RELAY_API_KEY must be at least 16 characters")
 	}
+	guard, err := newGuard(log)
+	if err != nil {
+		return err
+	}
 	addr := os.Getenv("RELAY_ADDR")
 	if addr == "" {
 		addr = ":8080"
 	}
 	server := &http.Server{
-		Handler:           api.New(s, key, log),
+		Handler:           api.New(s, key, guard, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -126,12 +131,27 @@ func runWorker(ctx context.Context, log *slog.Logger, s *store.Store) error {
 		return errors.New("RELAY_LEASE must be longer than RELAY_TIMEOUT")
 	}
 	var err error
+	if w.Guard, err = newGuard(log); err != nil {
+		return err
+	}
 	if w.Queue, err = openQueue(ctx); err != nil {
 		return err
 	}
 	log.Info("worker running", "clock_speed", float64(w.Clock))
 	w.Run(ctx)
 	return nil
+}
+
+func newGuard(log *slog.Logger) (netguard.Guard, error) {
+	const name = "RELAY_ALLOW_PRIVATE_ADDRESSES"
+	guard, err := netguard.New(os.Getenv(name))
+	if err != nil {
+		return guard, fmt.Errorf("%s: %w", name, err)
+	}
+	if guard.HasExceptions() {
+		log.Warn("private addresses are allowed, which is unsafe outside tests and demos", "ranges", os.Getenv(name))
+	}
+	return guard, nil
 }
 
 func openQueue(ctx context.Context) (*queue.Queue, error) {

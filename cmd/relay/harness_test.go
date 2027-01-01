@@ -83,6 +83,7 @@ func newRelay(t *testing.T, env map[string]string) *relay {
 		"RELAY_API_KEY="+apiKey,
 		"RELAY_ADDR=127.0.0.1:0",
 		"RELAY_QUEUE_NAME="+r.queueName,
+		"RELAY_ALLOW_PRIVATE_ADDRESSES=127.0.0.0/8",
 		"RELAY_TIMEOUT=2s", "RELAY_LEASE=3s", "RELAY_QUEUE_TIMEOUT=1s")
 	for k, v := range env {
 		r.env = append(r.env, k+"="+v)

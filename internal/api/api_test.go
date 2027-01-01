@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/jason3012/relay/internal/api"
+	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/store"
 	"github.com/jason3012/relay/internal/testdb"
 )
@@ -37,7 +38,7 @@ func start(t *testing.T) client {
 	if err := s.Migrate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(api.New(s, apiKey, slog.New(slog.DiscardHandler)))
+	srv := httptest.NewServer(api.New(s, apiKey, netguard.Guard{}, slog.New(slog.DiscardHandler)))
 	t.Cleanup(srv.Close)
 	return client{t, srv.URL, apiKey, s}
 }
@@ -198,6 +199,8 @@ func TestRejectedRequests(t *testing.T) {
 		{"no event types", "POST", endpoints, `{"url":"https://e.com","event_types":[]}`, 400},
 		{"not a web URL", "POST", endpoints, `{"url":"ftp://e.com","event_types":["*"]}`, 400},
 		{"password in URL", "POST", endpoints, `{"url":"https://u:p@e.com","event_types":["*"]}`, 400},
+		{"private address", "POST", endpoints, `{"url":"http://169.254.169.254/","event_types":["*"]}`, 400},
+		{"private IPv6 address", "POST", endpoints, `{"url":"http://[::ffff:10.0.0.1]/","event_types":["*"]}`, 400},
 		{"no host", "POST", endpoints, `{"url":"https:///x","event_types":["*"]}`, 400},
 		{"null in URL", "POST", endpoints, `{"url":"https://e.com/\u0000","event_types":["*"]}`, 400},
 	} {
