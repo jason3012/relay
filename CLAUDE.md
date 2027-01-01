@@ -27,37 +27,47 @@ Single-context. See `docs/agents/domain.md`.
 
 ## Workflow
 
-This project runs on four skill sets: Pocock (`mattpocock-skills:`), gstack (no prefix), pstack (`pstack:`), and `llm-wiki`.
+Start these skills yourself with the Skill tool. The owner expects them to shape the code and the project's memory, and wants them used without being asked. A one-line fix or a typo needs none.
 
-**Claude: use these skills on your own as you work. Don't wait to be asked.** When a situation below comes up, call the skill with the Skill tool and follow it. Use judgment: skip a skill when the task is trivial (a typo, a one-line rename), and don't call more than one skill for the same job. Say in one line which skill you're using and why. Committing, pushing, opening PRs, and anything else this file's rules restrict still require the user's go-ahead.
+### 1. Load the project's memory
+Read `docs/wiki/index.md`, then the pages and ADRs it lists for the area you will change. `docs/wiki/lessons.md` holds the mistakes already made here.
+Done when: you can name the ADRs and lessons that apply, or say that none do.
 
-### While building
-| When this happens | Use |
+### 2. Settle the design
+- Unstated decisions: `mattpocock-skills:grilling`. New terms or an ADR: `mattpocock-skills:domain-modeling`.
+- A feature: `plan-eng-review` on the plan, before any code.
+- A new or changed interface between packages: `mattpocock-skills:codebase-design`.
+- A question that is cheaper to answer by building: `mattpocock-skills:prototype`.
+
+Done when: the milestone's GitHub issue states the behavior and how it will be proved.
+
+### 3. Build test-first
+- New behavior, and every bug fix: `mattpocock-skills:tdd`.
+- Anything broken, slow, or unexplained: `mattpocock-skills:diagnosing-bugs`, before changing code.
+
+Done when: each new test has been seen failing for the right reason, then passing.
+
+### 4. Prove and review
+- `verify-relay` after any change to how Relay behaves.
+- `qa` at the end of each feature.
+- `review` on the diff of every pull request. The four risky areas also get the independent review (see Hard rules).
+- `mattpocock-skills:pr` for the pull request body, which ends with a `Skills used:` line. Name only skills that really ran.
+
+Done when: every finding is fixed, or listed in the pull request with the reason.
+
+### 5. Save what was learned (`llm-wiki`)
+In the same pull request: ingest new ADRs, resolved tricky bugs and shipped features into `docs/wiki/`, update `index.md`, and append to `log.md`. Fix stale or contradictory pages when you meet them. Terms in `GLOSSARY.md` are canonical.
+Done when: a new session could continue from the wiki alone.
+
+### Only the owner can start these
+They refuse the Skill tool. Suggest one, with the exact line to type, when it would clearly help. Then carry on without it.
+
+| When | The owner types |
 |---|---|
-| The request is vague, big, or has unstated decisions | `mattpocock-skills:grilling` (+ `mattpocock-skills:domain-modeling` if new terms or decisions come up) |
-| You can't tell what problem is actually being solved | `pstack:reframe` |
-| A feature needs a plan before code | `plan-eng-review` (+ `plan-ceo-review` when scope is in question) → `mattpocock-skills:to-spec` → `mattpocock-skills:to-tickets` for multi-PR work |
-| Any non-trivial implementation task | `pstack:poteto-mode` (it picks a playbook and pulls in its own sub-skills) |
-| About to define an interface across modules | `pstack:architect`, using `mattpocock-skills:codebase-design` vocabulary |
-| Something is broken, failing, or slow | `mattpocock-skills:diagnosing-bugs`, then fix test-first with `mattpocock-skills:tdd` |
-| A design question is cheaper to answer by building something | `mattpocock-skills:prototype` |
-| You need to understand unfamiliar code | `pstack:how`; for the history behind it, `pstack:why` |
-| A small-looking change touches shared code | `pstack:blast-radius` before editing |
-| Before calling work done or handing back a diff | `review`; for high-stakes changes (auth, data, money, concurrency), also `pstack:interrogate` |
-| The change affects running behavior | `qa` to exercise it for real |
-| The code you're touching has shallow modules or tangled seams | `mattpocock-skills:improve-codebase-architecture` (limit it to what you're touching) |
-| Tests you touch look redundant or test implementation details | `test-audit` (report only) |
-| The user corrects the same mistake twice | `pstack:correct`, and encode the fix in code, types, lint, or tests |
-| Writing a PR body, docs, or README | `mattpocock-skills:pr` / `pstack:technical-writing`, then `pstack:unslop` |
-| The user asks to ship | `gstack-ship`, then `document-release` |
-| Working near protected areas (see Project rules) | `careful`, `freeze <dir>` |
-
-### Knowledge (llm-wiki: `docs/wiki/`)
-Keep the wiki current as a side effect of the work, not as a separate chore:
-- A new ADR, research doc (`mattpocock-skills:research`), design doc, resolved tricky bug, or shipped feature: **ingest** it into the wiki, update `index.md`, and append to `log.md`.
-- Before researching something: **query** the wiki first. File useful answers back as pages.
-- When ingesting turns up a contradiction or a stale page: fix it then (**lint** in passing).
-- Terms in `GLOSSARY.md` are canonical: use them in code names, the wiki, and PRs.
+| Starting a feature | `/pstack:poteto-mode <feature>` |
+| A risky design or change needs attacking | `/pstack:interrogate` |
+| Modules have become tangled | `/mattpocock-skills:improve-codebase-architecture` |
+| Polishing docs | `/pstack:technical-writing <file>`, then `/pstack:unslop` |
 
 ### Project rules
 - **Subagents:** only for independent review and for building the customer portal. Write all other code in the main session, even when a skill suggests subagents.
