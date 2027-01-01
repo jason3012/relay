@@ -10,11 +10,16 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	"github.com/jason3012/relay/internal/api"
+	"github.com/jason3012/relay/internal/queue"
+	"github.com/jason3012/relay/internal/retry"
+	"github.com/jason3012/relay/internal/scheduler"
 	"github.com/jason3012/relay/internal/store"
+	"github.com/jason3012/relay/internal/worker"
 )
 
 func main() {
@@ -29,11 +34,13 @@ func main() {
 
 func run(ctx context.Context, log *slog.Logger, args []string) error {
 	commands := map[string]func(context.Context, *slog.Logger, *store.Store) error{
-		"migrate": func(ctx context.Context, _ *slog.Logger, s *store.Store) error { return s.Migrate(ctx) },
-		"api":     runAPI,
+		"migrate":   func(ctx context.Context, _ *slog.Logger, s *store.Store) error { return s.Migrate(ctx) },
+		"api":       runAPI,
+		"scheduler": runScheduler,
+		"worker":    runWorker,
 	}
 	if len(args) != 1 || commands[args[0]] == nil {
-		return errors.New("usage: relay migrate|api")
+		return errors.New("usage: relay migrate|api|scheduler|worker")
 	}
 	databaseURL := os.Getenv("RELAY_DATABASE_URL")
 	if databaseURL == "" {
@@ -79,4 +86,107 @@ func runAPI(ctx context.Context, log *slog.Logger, s *store.Store) error {
 	shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return server.Shutdown(shutdown)
+}
+
+func runScheduler(ctx context.Context, log *slog.Logger, s *store.Store) error {
+	var e env
+	sched := &scheduler.Scheduler{
+		Store:        s,
+		Log:          log,
+		Clock:        e.clock(),
+		QueueCap:     e.positiveInt("RELAY_QUEUE_CAP", 1000),
+		QueueTimeout: e.duration("RELAY_QUEUE_TIMEOUT", 30*time.Second),
+	}
+	if e.err != nil {
+		return e.err
+	}
+	var err error
+	if sched.Queue, err = openQueue(ctx); err != nil {
+		return err
+	}
+	log.Info("scheduler running", "clock_speed", float64(sched.Clock))
+	sched.Run(ctx)
+	return nil
+}
+
+func runWorker(ctx context.Context, log *slog.Logger, s *store.Store) error {
+	var e env
+	w := &worker.Worker{
+		Store:       s,
+		Log:         log,
+		Clock:       e.clock(),
+		Concurrency: e.positiveInt("RELAY_CONCURRENCY", 50),
+		Timeout:     e.duration("RELAY_TIMEOUT", 15*time.Second),
+		Lease:       e.duration("RELAY_LEASE", 30*time.Second),
+	}
+	if e.err != nil {
+		return e.err
+	}
+	if w.Lease <= w.Timeout {
+		return errors.New("RELAY_LEASE must be longer than RELAY_TIMEOUT")
+	}
+	var err error
+	if w.Queue, err = openQueue(ctx); err != nil {
+		return err
+	}
+	log.Info("worker running", "clock_speed", float64(w.Clock))
+	w.Run(ctx)
+	return nil
+}
+
+func openQueue(ctx context.Context) (*queue.Queue, error) {
+	name := os.Getenv("RELAY_QUEUE_NAME")
+	if name == "" {
+		name = "relay-deliveries"
+	}
+	q, err := queue.Open(ctx, name)
+	if err != nil {
+		return nil, fmt.Errorf("open queue: %w", err)
+	}
+	return q, nil
+}
+
+// env reads settings and keeps the first problem it finds.
+type env struct{ err error }
+
+func (e *env) fail(name, want string) {
+	if e.err == nil {
+		e.err = fmt.Errorf("%s must be %s", name, want)
+	}
+}
+
+func (e *env) positiveInt(name string, fallback int) int {
+	v := os.Getenv(name)
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		e.fail(name, "a whole number above 0")
+	}
+	return n
+}
+
+func (e *env) duration(name string, fallback time.Duration) time.Duration {
+	v := os.Getenv(name)
+	if v == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		e.fail(name, "a length of time such as 30s")
+	}
+	return d
+}
+
+func (e *env) clock() retry.Clock {
+	v := os.Getenv("RELAY_CLOCK_SPEED")
+	if v == "" {
+		return 1
+	}
+	n, err := strconv.ParseFloat(v, 64)
+	if err != nil || !(n >= 1 && n <= 1e6) {
+		e.fail("RELAY_CLOCK_SPEED", "a number from 1 to 1000000")
+	}
+	return retry.Clock(n)
 }

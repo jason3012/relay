@@ -30,7 +30,18 @@ type Delivery struct {
 	ID            int64     `json:"id"`
 	EndpointID    string    `json:"endpoint_id"`
 	State         string    `json:"state"`
-	NextAttemptAt time.Time `json:"next_attempt_at"`
+	FailureReason string    `json:"failure_reason,omitempty"`
+	AttemptsUsed  int       `json:"attempts_used"`
+	Attempts      []Attempt `json:"attempts"`
+}
+
+type Attempt struct {
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+	// Outcome is empty while the attempt is in progress.
+	Outcome    Outcome `json:"outcome,omitempty"`
+	StatusCode int     `json:"status_code,omitempty"`
+	Error      string  `json:"error,omitempty"`
 }
 
 // AcceptEvent saves an event and one delivery per matching endpoint. When it
@@ -84,12 +95,30 @@ func (s *Store) GetEvent(ctx context.Context, customerID, id string) (Event, []D
 		return Event{}, nil, err
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, endpoint_id, state, next_attempt_at
-		FROM deliveries WHERE event_id = $1 ORDER BY id`, id)
+		SELECT d.id, endpoint_id, state, coalesce(failure_reason, ''), attempts_used,
+			started_at, finished_at, coalesce(outcome, ''), coalesce(status_code, 0), coalesce(error, '')
+		FROM deliveries d LEFT JOIN attempts a ON a.delivery_id = d.id
+		WHERE event_id = $1 ORDER BY d.id, a.id`, id)
 	if err != nil {
 		return Event{}, nil, err
 	}
-	deliveries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Delivery])
+	deliveries := []Delivery{}
+	_, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (struct{}, error) {
+		d := Delivery{Attempts: []Attempt{}}
+		var startedAt *time.Time
+		var a Attempt
+		err := row.Scan(&d.ID, &d.EndpointID, &d.State, &d.FailureReason, &d.AttemptsUsed,
+			&startedAt, &a.FinishedAt, &a.Outcome, &a.StatusCode, &a.Error)
+		if n := len(deliveries); n == 0 || deliveries[n-1].ID != d.ID {
+			deliveries = append(deliveries, d)
+		}
+		if startedAt != nil {
+			a.StartedAt = *startedAt
+			last := &deliveries[len(deliveries)-1]
+			last.Attempts = append(last.Attempts, a)
+		}
+		return struct{}{}, err
+	})
 	return e, deliveries, err
 }
 
