@@ -1,0 +1,134 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// ErrKeyReused means the customer already has an event with the same key and
+// different contents.
+var ErrKeyReused = errors.New("key already used for an event with different contents")
+
+type Event struct {
+	ID         string          `json:"id"`
+	CustomerID string          `json:"customer_id"`
+	Key        string          `json:"key"`
+	Type       string          `json:"type"`
+	Data       json.RawMessage `json:"data"`
+	CreatedAt  time.Time       `json:"created_at"`
+}
+
+type Delivery struct {
+	ID            int64     `json:"id"`
+	EndpointID    string    `json:"endpoint_id"`
+	State         string    `json:"state"`
+	NextAttemptAt time.Time `json:"next_attempt_at"`
+}
+
+// AcceptEvent saves an event and one delivery per matching endpoint. When it
+// returns without an error, both are committed. If the key was already used
+// for the same contents, it returns the original event and duplicate is true.
+func (s *Store) AcceptEvent(ctx context.Context, customerID, key, eventType string, data json.RawMessage) (e Event, duplicate bool, err error) {
+	id, err := newID("evt_")
+	if err != nil {
+		return Event{}, false, err
+	}
+	e = Event{ID: id, CustomerID: customerID, Key: key, Type: eventType, Data: data}
+
+	// One statement is one transaction, so a crash leaves both the event and
+	// its deliveries, or neither.
+	err = s.pool.QueryRow(ctx, `
+		WITH event AS (
+			INSERT INTO events (id, customer_id, key, type, data)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (customer_id, key) DO NOTHING
+			RETURNING id, customer_id, type, created_at
+		), new_deliveries AS (
+			INSERT INTO deliveries (event_id, endpoint_id)
+			SELECT event.id, endpoints.id
+			FROM event JOIN endpoints USING (customer_id)
+			WHERE endpoints.event_types && ARRAY[event.type, $6]
+		)
+		SELECT created_at FROM event`,
+		id, customerID, key, eventType, []byte(data), AllEventTypes).Scan(&e.CreatedAt)
+	switch {
+	case err == nil:
+		return e, false, nil
+	case isForeignKeyViolation(err):
+		return Event{}, false, ErrNotFound
+	case !errors.Is(err, pgx.ErrNoRows):
+		return Event{}, false, err
+	}
+
+	original, err := s.scanEvent(ctx, `customer_id = $1 AND key = $2`, customerID, key)
+	if err != nil {
+		return Event{}, false, err
+	}
+	if original.Type != eventType || !sameJSON(original.Data, data) {
+		return Event{}, false, ErrKeyReused
+	}
+	return original, true, nil
+}
+
+func (s *Store) GetEvent(ctx context.Context, customerID, id string) (Event, []Delivery, error) {
+	e, err := s.scanEvent(ctx, `customer_id = $1 AND id = $2`, customerID, id)
+	if err != nil {
+		return Event{}, nil, err
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, endpoint_id, state, next_attempt_at
+		FROM deliveries WHERE event_id = $1 ORDER BY id`, id)
+	if err != nil {
+		return Event{}, nil, err
+	}
+	deliveries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Delivery])
+	return e, deliveries, err
+}
+
+func (s *Store) scanEvent(ctx context.Context, where string, args ...any) (Event, error) {
+	var e Event
+	var data []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, customer_id, key, type, data, created_at FROM events WHERE `+where, args...).
+		Scan(&e.ID, &e.CustomerID, &e.Key, &e.Type, &data, &e.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Event{}, ErrNotFound
+	}
+	e.Data = data
+	return e, err
+}
+
+// sameJSON ignores whitespace and object key order, which can change when an
+// application builds the same event twice.
+func sameJSON(a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	var x, y any
+	return decodeExact(a, &x) == nil && decodeExact(b, &y) == nil && reflect.DeepEqual(x, y)
+}
+
+// decodeExact keeps numbers as written. Floats would make two different large
+// integers look equal.
+func decodeExact(data []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	return d.Decode(v)
+}
+
+// newID returns a time-ordered ID, which keeps index inserts at the end.
+func newID(prefix string) (string, error) {
+	id, err := uuid.NewV7()
+	if err != nil {
+		return "", err
+	}
+	return prefix + hex.EncodeToString(id[:]), nil
+}
