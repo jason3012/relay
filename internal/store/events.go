@@ -44,6 +44,8 @@ type Attempt struct {
 	Outcome    Outcome `json:"outcome,omitempty"`
 	StatusCode int     `json:"status_code,omitempty"`
 	Error      string  `json:"error,omitempty"`
+	// Test means a paused endpoint was being tested.
+	Test bool `json:"test,omitempty"`
 }
 
 // AcceptEvent saves an event and one delivery per matching endpoint. When it
@@ -65,13 +67,16 @@ func (s *Store) AcceptEvent(ctx context.Context, customerID, key, eventType stri
 			ON CONFLICT (customer_id, key) DO NOTHING
 			RETURNING id, customer_id, type, created_at
 		), new_deliveries AS (
-			INSERT INTO deliveries (event_id, endpoint_id)
-			SELECT event.id, endpoints.id
+			INSERT INTO deliveries (event_id, endpoint_id, state, failure_reason, failed_at)
+			SELECT event.id, endpoints.id,
+				CASE WHEN disabled_at IS NULL THEN 'waiting' ELSE 'failed' END,
+				CASE WHEN disabled_at IS NOT NULL THEN $7 END,
+				CASE WHEN disabled_at IS NOT NULL THEN now() END
 			FROM event JOIN endpoints USING (customer_id)
 			WHERE endpoints.event_types && ARRAY[event.type, $6]
 		)
 		SELECT created_at FROM event`,
-		id, customerID, key, eventType, []byte(data), AllEventTypes).Scan(&e.CreatedAt)
+		id, customerID, key, eventType, []byte(data), AllEventTypes, reasonDisabled).Scan(&e.CreatedAt)
 	switch {
 	case err == nil:
 		return e, false, nil
@@ -98,7 +103,7 @@ func (s *Store) GetEvent(ctx context.Context, customerID, id string) (Event, []D
 	}
 	rows, err := s.pool.Query(ctx, `
 		SELECT d.id, endpoint_id, state, coalesce(failure_reason, ''), attempts_used,
-			started_at, finished_at, coalesce(outcome, ''), coalesce(status_code, 0), coalesce(error, '')
+			started_at, finished_at, coalesce(outcome, ''), coalesce(status_code, 0), coalesce(error, ''), coalesce(is_test, false)
 		FROM deliveries d LEFT JOIN attempts a ON a.delivery_id = d.id
 		WHERE event_id = $1 ORDER BY d.id, a.id`, id)
 	if err != nil {
@@ -110,7 +115,7 @@ func (s *Store) GetEvent(ctx context.Context, customerID, id string) (Event, []D
 		var startedAt *time.Time
 		var a Attempt
 		err := row.Scan(&d.ID, &d.EndpointID, &d.State, &d.FailureReason, &d.AttemptsUsed,
-			&startedAt, &a.FinishedAt, &a.Outcome, &a.StatusCode, &a.Error)
+			&startedAt, &a.FinishedAt, &a.Outcome, &a.StatusCode, &a.Error, &a.Test)
 		if n := len(deliveries); n == 0 || deliveries[n-1].ID != d.ID {
 			deliveries = append(deliveries, d)
 		}

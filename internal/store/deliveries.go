@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jason3012/relay/internal/health"
 )
 
 type Outcome string
@@ -16,52 +17,86 @@ const (
 	// Unknown means the worker vanished after starting the attempt. The
 	// endpoint may or may not have received the event.
 	Unknown Outcome = "unknown"
+	// RetryLater means the endpoint asked for a wait.
+	RetryLater Outcome = "retry_later"
 )
 
-// RetryWait says how long to wait after a delivery has used this many
-// attempts. ok is false when none are left.
-type RetryWait func(attemptsUsed int) (wait time.Duration, ok bool)
+const (
+	reasonAttemptsRanOut = "attempts ran out"
+	reasonDisabled       = "endpoint disabled"
+)
+
+// Rules are the waits and limits that decide what follows an attempt.
+type Rules struct {
+	// RetryWait says how long to wait after a delivery has used this many
+	// attempts. ok is false when none are left.
+	RetryWait func(attemptsUsed int) (wait time.Duration, ok bool)
+	Health    health.Policy
+}
 
 // Claim is a delivery that this worker alone may send until its lease ends.
 type Claim struct {
 	DeliveryID   int64
 	AttemptID    int64
 	AttemptsUsed int
-	URL          string
-	Secret       string
-	EventID      string
-	EventType    string
-	Data         []byte
-	EventTime    time.Time
+	EndpointID   string
+	// Test means the endpoint is paused and this finds out if it recovered.
+	Test      bool
+	URL       string
+	Secret    string
+	EventID   string
+	EventType string
+	Data      []byte
+	EventTime time.Time
 }
 
 type Result struct {
 	Outcome    Outcome
 	StatusCode int // 0 when there was no response
 	Error      string
+	// Wait is how long the endpoint asked for with RetryLater.
+	Wait time.Duration
 }
 
-// QueueDue marks due deliveries as queued and returns their IDs, never letting
-// more than limit be queued at once. The caller sends the messages afterwards,
-// because a message that arrived before this commit would look stale.
-func (s *Store) QueueDue(ctx context.Context, limit int, timeout time.Duration) ([]int64, error) {
+// QueueDue marks due deliveries as queued and returns their IDs. It never lets
+// more than limit be queued in total, or more than perEndpoint be queued or
+// sending for one endpoint. The caller sends the messages afterwards, because a
+// message that arrived before this commit would look stale.
+func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout time.Duration) ([]int64, error) {
 	var ids []int64
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		// Two schedulers counting at the same time would both fill the cap.
+		// Two schedulers counting at the same time would both fill the limits.
 		var leader bool
 		if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(7283002)`).Scan(&leader); err != nil || !leader {
 			return err
 		}
+		// Sorting by turn gives every endpoint its first slot before any gets a
+		// second, so endpoints with a backlog can't use up the whole queue.
 		rows, err := tx.Query(ctx, `
-			UPDATE deliveries SET state = 'queued', due_at = now() + $2
-			WHERE id IN (
-				SELECT id FROM deliveries
-				WHERE state = 'waiting' AND due_at <= now()
-				ORDER BY due_at
+			WITH active AS (
+				SELECT endpoint_id, count(*) AS n FROM deliveries
+				WHERE state IN ('queued', 'sending') GROUP BY endpoint_id
+			), ready AS (
+				SELECT e.id, coalesce(active.n, 0) AS active, CASE
+					WHEN e.pauses > 0 THEN 1
+					WHEN e.allowance > 0 THEN least(e.allowance, $2)
+					ELSE $2 END AS allowed
+				FROM endpoints e LEFT JOIN active ON active.endpoint_id = e.id
+				WHERE e.disabled_at IS NULL AND (e.resume_at IS NULL OR e.resume_at <= now())
+			), chosen AS (
+				SELECT due.id FROM ready CROSS JOIN LATERAL (
+					SELECT id, due_at, active + row_number() OVER (ORDER BY due_at, id) AS turn
+					FROM deliveries
+					WHERE endpoint_id = ready.id AND state = 'waiting' AND due_at <= now()
+					ORDER BY due_at, id
+					LIMIT greatest(0, allowed - active)
+				) due
+				ORDER BY turn, due_at
 				LIMIT greatest(0, $1 - (SELECT count(*) FROM deliveries WHERE state = 'queued'))
-				FOR UPDATE SKIP LOCKED
 			)
-			RETURNING id`, limit, timeout)
+			UPDATE deliveries SET state = 'queued', due_at = now() + $3
+			WHERE id IN (SELECT id FROM chosen) AND state = 'waiting'
+			RETURNING id`, limit, perEndpoint, timeout)
 		if err != nil {
 			return err
 		}
@@ -69,6 +104,19 @@ func (s *Store) QueueDue(ctx context.Context, limit int, timeout time.Duration) 
 		return err
 	})
 	return ids, err
+}
+
+// FailDisabled moves deliveries that wait for a disabled endpoint to the failed
+// list, a limited number at a time. Doing it here, and not when the endpoint is
+// disabled, also catches an event that arrived at the same moment.
+func (s *Store) FailDisabled(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE deliveries SET state = 'failed', failed_at = now(), failure_reason = $1
+		WHERE state = 'waiting' AND id IN (
+			SELECT d.id FROM endpoints e JOIN deliveries d ON d.endpoint_id = e.id
+			WHERE e.disabled_at IS NOT NULL AND d.state = 'waiting' LIMIT 5000
+		) AND EXISTS (SELECT FROM endpoints e WHERE e.id = endpoint_id AND e.disabled_at IS NOT NULL)`, reasonDisabled)
+	return err
 }
 
 // Unqueue undoes QueueDue for deliveries whose messages could not be sent.
@@ -107,96 +155,191 @@ func (s *Store) Requeue(ctx context.Context, limit int, timeout time.Duration) (
 }
 
 // Claim starts an attempt for each delivery that is still queued. The others
-// are left out: their messages are stale.
+// are left out: their messages are stale. Deliveries whose endpoint was paused
+// or disabled after they were queued go back to waiting.
 func (s *Store) Claim(ctx context.Context, ids []int64, lease time.Duration) ([]Claim, error) {
-	rows, err := s.pool.Query(ctx, `
+	var claims []Claim
+	// A batch is one round trip and one transaction.
+	batch := &pgx.Batch{}
+	// Locking paused endpoints keeps two workers from both sending a test.
+	batch.Queue(`
+		SELECT FROM endpoints
+		WHERE pauses > 0 AND id IN (SELECT endpoint_id FROM deliveries WHERE id = ANY($1) AND state = 'queued')
+		ORDER BY id FOR UPDATE`, ids)
+	batch.Queue(`
+		WITH held AS (
+			SELECT d.id FROM deliveries d JOIN endpoints e ON e.id = d.endpoint_id
+			WHERE d.id = ANY($1) AND d.state = 'queued' AND (
+				e.disabled_at IS NOT NULL
+				OR e.resume_at > now()
+				OR e.pauses > 0 AND EXISTS (
+					SELECT FROM deliveries other WHERE other.endpoint_id = e.id
+					AND (other.state = 'sending' OR other.state = 'queued' AND other.id = ANY($1) AND other.id < d.id)
+				)
+			)
+			ORDER BY d.id FOR UPDATE OF d
+		)
+		UPDATE deliveries SET state = 'waiting', due_at = now()
+		WHERE id IN (SELECT id FROM held) AND state = 'queued'`, ids)
+	batch.Queue(`
 		WITH claimed AS (
-			SELECT id FROM deliveries
-			WHERE id = ANY($1) AND state = 'queued'
-			ORDER BY id FOR UPDATE
+			SELECT d.id, e.pauses > 0 AS is_test FROM deliveries d JOIN endpoints e ON e.id = d.endpoint_id
+			WHERE d.id = ANY($1) AND d.state = 'queued'
+			ORDER BY d.id FOR UPDATE OF d
 		), started AS (
-			INSERT INTO attempts (delivery_id) SELECT id FROM claimed
-			RETURNING id, delivery_id
+			INSERT INTO attempts (delivery_id, is_test) SELECT id, is_test FROM claimed
+			RETURNING id, delivery_id, is_test
 		)
 		UPDATE deliveries d
 		SET state = 'sending', due_at = now() + $2, attempts_used = attempts_used + 1, attempt_id = started.id
 		FROM started, endpoints, events
 		WHERE d.id = started.delivery_id AND endpoints.id = d.endpoint_id AND events.id = d.event_id
-		RETURNING d.id, started.id, d.attempts_used, endpoints.url, endpoints.secret,
-			events.id, events.type, events.data, events.created_at`, ids, lease)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Claim])
+		RETURNING d.id, started.id, d.attempts_used, endpoints.id, started.is_test, endpoints.url, endpoints.secret,
+			events.id, events.type, events.data, events.created_at`, ids, lease).Query(func(rows pgx.Rows) error {
+		var err error
+		claims, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Claim])
+		return err
+	})
+	err := s.pool.SendBatch(ctx, batch).Close()
+	return claims, err
 }
 
-// Finish records an attempt's result and decides what happens to its delivery.
-// It does nothing if the lease ended and the attempt was already given up on.
-func (s *Store) Finish(ctx context.Context, c Claim, r Result, wait RetryWait) error {
-	return finish(ctx, s.pool, c.DeliveryID, c.AttemptID, c.AttemptsUsed, r, wait)
+// Finish records an attempt's result and decides what happens to its delivery
+// and endpoint. It does nothing if the lease ended and the attempt was already
+// given up on.
+func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) error {
+	next := afterAttempt(c.AttemptsUsed, c.Test, r, rules)
+	if r.Outcome == Unknown {
+		// The worker stopped. That says nothing about the endpoint.
+		_, err := finish(ctx, s.pool, c, r, next, false)
+		return err
+	}
+	if r.Outcome == Succeeded {
+		// Most attempts succeed on a healthy endpoint, whose row then needs no
+		// change. Skipping its lock keeps busy endpoints fast.
+		if done, err := finish(ctx, s.pool, c, r, next, true); done || err != nil {
+			return err
+		}
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// Everything locks the endpoint before its deliveries, which rules out
+		// deadlocks.
+		var h health.State
+		report := health.Report{Wait: r.Wait, Test: c.Test}
+		err := tx.QueryRow(ctx, `
+			SELECT failures_in_a_row, unsuccessful, first_failure_at, pauses, resume_at, allowance,
+				disabled_at IS NOT NULL, clock_timestamp()
+			FROM endpoints WHERE id = $1 FOR UPDATE`, c.EndpointID).
+			Scan(&h.FailuresInARow, &h.Unsuccessful, &h.FirstFailureAt, &h.Pauses, &h.ResumeAt, &h.Allowance,
+				&h.Disabled, &report.At)
+		if err != nil {
+			return err
+		}
+		if done, err := finish(ctx, tx, c, r, next, false); !done || err != nil {
+			return err
+		}
+		switch r.Outcome {
+		case Succeeded:
+			report.Outcome = health.Succeeded
+		case RetryLater:
+			report.Outcome = health.RetryLater
+		default:
+			report.Outcome = health.Failed
+		}
+		if h.Disabled {
+			return nil
+		}
+		h = rules.Health.After(h, report)
+		_, err = tx.Exec(ctx, `
+			UPDATE endpoints SET failures_in_a_row = $2, unsuccessful = $3, first_failure_at = $4, pauses = $5,
+				resume_at = $6, allowance = $7,
+				disabled_at = CASE WHEN $8 THEN now() END,
+				disabled_reason = CASE WHEN $8 THEN 'no successful delivery for 5 days' END
+			WHERE id = $1`, c.EndpointID, h.FailuresInARow, h.Unsuccessful, h.FirstFailureAt, h.Pauses,
+			h.ResumeAt, h.Allowance, h.Disabled)
+		return err
+	})
 }
 
 // RecoverCrashed gives up on attempts whose lease has ended and returns how
 // many there were. Each counts as an attempt and is retried like a failure.
-func (s *Store) RecoverCrashed(ctx context.Context, wait RetryWait) (int, error) {
-	recovered := 0
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `
-			SELECT id, attempt_id, attempts_used FROM deliveries
-			WHERE state = 'sending' AND due_at <= now()
-			ORDER BY due_at LIMIT 500
-			FOR UPDATE SKIP LOCKED`)
-		if err != nil {
-			return err
-		}
-		type crashed struct {
-			DeliveryID, AttemptID int64
-			AttemptsUsed          int
-		}
-		all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[crashed])
-		if err != nil {
-			return err
-		}
-		recovered = len(all)
-		for _, c := range all {
-			r := Result{Outcome: Unknown, Error: "the worker stopped before recording a result"}
-			if err := finish(ctx, tx, c.DeliveryID, c.AttemptID, c.AttemptsUsed, r, wait); err != nil {
-				return err
-			}
-		}
-		return nil
+func (s *Store) RecoverCrashed(ctx context.Context, rules Rules) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, attempt_id, attempts_used FROM deliveries
+		WHERE state = 'sending' AND due_at <= now()
+		ORDER BY due_at LIMIT 500`)
+	if err != nil {
+		return 0, err
+	}
+	crashed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (c Claim, err error) {
+		err = row.Scan(&c.DeliveryID, &c.AttemptID, &c.AttemptsUsed)
+		return c, err
 	})
-	return recovered, err
+	if err != nil {
+		return 0, err
+	}
+	for i, c := range crashed {
+		r := Result{Outcome: Unknown, Error: "the worker stopped before recording a result"}
+		if err := s.Finish(ctx, c, r, rules); err != nil {
+			return i, err
+		}
+	}
+	return len(crashed), nil
+}
+
+// transition is where a delivery goes after an attempt.
+type transition struct {
+	state  string
+	wait   time.Duration
+	reason string
+	// refund is 1 when the attempt does not count toward the eight.
+	refund int
+}
+
+func afterAttempt(attemptsUsed int, test bool, r Result, rules Rules) transition {
+	if r.Outcome == Succeeded {
+		return transition{state: "succeeded"}
+	}
+	// An unknown test still counts. Otherwise an event that crashes workers
+	// would be tested forever.
+	if test && r.Outcome != Unknown {
+		// The pause decides when this is sent again. Being due now, and not
+		// earlier, lets the next test use a different delivery.
+		return transition{state: "waiting", refund: 1}
+	}
+	wait, ok := rules.RetryWait(attemptsUsed)
+	if !ok {
+		return transition{state: "failed", reason: reasonAttemptsRanOut}
+	}
+	return transition{state: "waiting", wait: max(wait, r.Wait)}
 }
 
 type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-func finish(ctx context.Context, q querier, deliveryID, attemptID int64, attemptsUsed int, r Result, wait RetryWait) error {
-	state, reason := "succeeded", ""
-	var delay time.Duration
-	if r.Outcome != Succeeded {
-		var ok bool
-		state = "waiting"
-		if delay, ok = wait(attemptsUsed); !ok {
-			state, reason = "failed", "attempts ran out"
-		}
-	}
+// finish reports false if the attempt no longer owns the delivery, or if
+// onlyHealthy is set and the endpoint's row needs to change as well.
+func finish(ctx context.Context, q querier, c Claim, r Result, next transition, onlyHealthy bool) (done bool, err error) {
 	// Postgres text cannot hold invalid UTF-8 or null characters, and an
 	// error can quote whatever the endpoint sent.
 	message := strings.ReplaceAll(strings.ToValidUTF8(r.Error, "?"), "\x00", "?")
-	var updated int
-	return q.QueryRow(ctx, `
-		WITH attempt AS (
+	err = q.QueryRow(ctx, `
+		WITH delivery AS (
+			UPDATE deliveries
+			SET state = $6, due_at = now() + $7, failure_reason = nullif($8, ''), attempt_id = NULL,
+				failed_at = CASE WHEN $6 = 'failed' THEN now() END, attempts_used = attempts_used - $9
+			WHERE id = $1 AND attempt_id = $2 AND (NOT $10 OR EXISTS (
+				SELECT FROM endpoints WHERE id = endpoint_id AND unsuccessful = 0 AND pauses = 0 AND allowance = 0
+			))
+			RETURNING id
+		), attempt AS (
 			UPDATE attempts
 			SET finished_at = now(), outcome = $3, status_code = nullif($4, 0), error = nullif($5, '')
-			WHERE id = $2 AND outcome IS NULL
-		), delivery AS (
-			UPDATE deliveries SET state = $6, due_at = now() + $7, failure_reason = nullif($8, ''), attempt_id = NULL
-			WHERE id = $1 AND attempt_id = $2
-			RETURNING id
+			WHERE id = $2 AND EXISTS (SELECT FROM delivery)
 		)
-		SELECT count(*) FROM delivery`,
-		deliveryID, attemptID, r.Outcome, r.StatusCode, message, state, delay, reason).Scan(&updated)
+		SELECT EXISTS (SELECT FROM delivery)`,
+		c.DeliveryID, c.AttemptID, r.Outcome, r.StatusCode, message,
+		next.state, next.wait, next.reason, next.refund, onlyHealthy).Scan(&done)
+	return done, err
 }

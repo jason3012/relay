@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jason3012/relay/internal/queue"
-	"github.com/jason3012/relay/internal/retry"
 	"github.com/jason3012/relay/internal/store"
 )
 
@@ -18,10 +17,12 @@ type Scheduler struct {
 	Store *store.Store
 	Queue *queue.Queue
 	Log   *slog.Logger
-	Clock retry.Clock
+	Rules store.Rules
 	// QueueCap is the most deliveries queued at once. The rest of the backlog
 	// waits in Postgres.
 	QueueCap int
+	// EndpointLimit is the most deliveries queued or sending for one endpoint.
+	EndpointLimit int
 	// QueueTimeout is how long a delivery stays queued before the scheduler
 	// checks whether its message was lost.
 	QueueTimeout time.Duration
@@ -40,6 +41,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 			run  func(context.Context) error
 		}{
 			{"recover crashed attempts", s.recoverCrashed},
+			{"fail deliveries to disabled endpoints", s.Store.FailDisabled},
 			{"resend lost messages", s.resendLost},
 			{"queue due deliveries", s.queueDue},
 		} {
@@ -56,7 +58,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 }
 
 func (s *Scheduler) recoverCrashed(ctx context.Context) error {
-	n, err := s.Store.RecoverCrashed(ctx, s.Clock.Wait)
+	n, err := s.Store.RecoverCrashed(ctx, s.Rules)
 	if n > 0 && err == nil {
 		s.Log.Warn("recovered deliveries from stopped workers", "count", n)
 	}
@@ -84,7 +86,7 @@ func (s *Scheduler) resendLost(ctx context.Context) error {
 }
 
 func (s *Scheduler) queueDue(ctx context.Context) error {
-	ids, err := s.Store.QueueDue(ctx, s.QueueCap, s.QueueTimeout)
+	ids, err := s.Store.QueueDue(ctx, s.QueueCap, s.EndpointLimit, s.QueueTimeout)
 	if err != nil {
 		return err
 	}

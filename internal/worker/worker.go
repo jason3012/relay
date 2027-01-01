@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -27,6 +28,7 @@ type Worker struct {
 	Queue *queue.Queue
 	Log   *slog.Logger
 	Clock retry.Clock
+	Rules store.Rules
 	Guard netguard.Guard
 	// Concurrency is the most requests in progress at once.
 	Concurrency int
@@ -112,7 +114,7 @@ func (w *Worker) receive(ctx context.Context, max int) ([]store.Claim, error) {
 
 func (w *Worker) deliver(client *http.Client, c store.Claim) {
 	ctx, cancel := context.WithTimeout(context.Background(), w.Timeout)
-	result := send(ctx, client, c)
+	result := w.send(ctx, client, c)
 	cancel()
 
 	// Keep trying to record until the lease would end. After that the
@@ -120,7 +122,7 @@ func (w *Worker) deliver(client *http.Client, c store.Claim) {
 	ctx, cancel = context.WithTimeout(context.Background(), w.Lease-w.Timeout)
 	defer cancel()
 	for {
-		err := w.Store.Finish(ctx, c, result, w.Clock.Wait)
+		err := w.Store.Finish(ctx, c, result, w.Rules)
 		if err == nil {
 			return
 		}
@@ -133,7 +135,7 @@ func (w *Worker) deliver(client *http.Client, c store.Claim) {
 	}
 }
 
-func send(ctx context.Context, client *http.Client, c store.Claim) store.Result {
+func (w *Worker) send(ctx context.Context, client *http.Client, c store.Claim) store.Result {
 	body := payload(c)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))
 	if err != nil {
@@ -151,10 +153,32 @@ func send(ctx context.Context, client *http.Client, c store.Claim) store.Result 
 	defer res.Body.Close()
 	// Reading a short body lets the connection be used again.
 	io.CopyN(io.Discard, res.Body, 16<<10)
+	if wait, ok := retryAfter(res, time.Now()); ok {
+		r := failed(res.StatusCode, errors.New("the endpoint asked to retry later"))
+		r.Outcome, r.Wait = store.RetryLater, w.Clock.Shorten(wait)
+		return r
+	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return failed(res.StatusCode, fmt.Errorf("endpoint answered %d", res.StatusCode))
 	}
 	return store.Result{Outcome: store.Succeeded, StatusCode: res.StatusCode}
+}
+
+const longestRetryAfter = 10 * time.Hour
+
+// retryAfter reads how long a 429 or 503 asks Relay to wait, as a number of
+// seconds or a date. ok is false when it gives no time in the future.
+func retryAfter(res *http.Response, now time.Time) (wait time.Duration, ok bool) {
+	if res.StatusCode != http.StatusTooManyRequests && res.StatusCode != http.StatusServiceUnavailable {
+		return 0, false
+	}
+	value := res.Header.Get("Retry-After")
+	if seconds, err := strconv.ParseUint(value, 10, 64); err == nil {
+		wait = time.Duration(min(seconds, uint64(longestRetryAfter/time.Second))) * time.Second
+	} else if date, err := http.ParseTime(value); err == nil {
+		wait = date.Sub(now)
+	}
+	return min(wait, longestRetryAfter), wait > 0
 }
 
 // describe explains a failed request without the addresses in Go's own errors.

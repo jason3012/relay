@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jason3012/relay/internal/api"
+	"github.com/jason3012/relay/internal/health"
 	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/queue"
 	"github.com/jason3012/relay/internal/retry"
@@ -95,12 +96,14 @@ func runAPI(ctx context.Context, log *slog.Logger, s *store.Store) error {
 
 func runScheduler(ctx context.Context, log *slog.Logger, s *store.Store) error {
 	var e env
+	clock, limit := e.clock(), e.endpointLimit()
 	sched := &scheduler.Scheduler{
-		Store:        s,
-		Log:          log,
-		Clock:        e.clock(),
-		QueueCap:     e.positiveInt("RELAY_QUEUE_CAP", 1000),
-		QueueTimeout: e.duration("RELAY_QUEUE_TIMEOUT", 30*time.Second),
+		Store:         s,
+		Log:           log,
+		Rules:         rules(clock, limit),
+		EndpointLimit: limit,
+		QueueCap:      e.positiveInt("RELAY_QUEUE_CAP", 1000),
+		QueueTimeout:  e.duration("RELAY_QUEUE_TIMEOUT", 30*time.Second),
 	}
 	if e.err != nil {
 		return e.err
@@ -109,17 +112,19 @@ func runScheduler(ctx context.Context, log *slog.Logger, s *store.Store) error {
 	if sched.Queue, err = openQueue(ctx); err != nil {
 		return err
 	}
-	log.Info("scheduler running", "clock_speed", float64(sched.Clock))
+	log.Info("scheduler running", "clock_speed", float64(clock))
 	sched.Run(ctx)
 	return nil
 }
 
 func runWorker(ctx context.Context, log *slog.Logger, s *store.Store) error {
 	var e env
+	clock := e.clock()
 	w := &worker.Worker{
 		Store:       s,
 		Log:         log,
-		Clock:       e.clock(),
+		Clock:       clock,
+		Rules:       rules(clock, e.endpointLimit()),
 		Concurrency: e.positiveInt("RELAY_CONCURRENCY", 50),
 		Timeout:     e.duration("RELAY_TIMEOUT", 15*time.Second),
 		Lease:       e.duration("RELAY_LEASE", 30*time.Second),
@@ -140,6 +145,13 @@ func runWorker(ctx context.Context, log *slog.Logger, s *store.Store) error {
 	log.Info("worker running", "clock_speed", float64(w.Clock))
 	w.Run(ctx)
 	return nil
+}
+
+func rules(clock retry.Clock, endpointLimit int) store.Rules {
+	return store.Rules{
+		RetryWait: clock.Wait,
+		Health:    health.Policy{Limit: endpointLimit, Shorten: clock.Shorten},
+	}
 }
 
 func newGuard(log *slog.Logger) (netguard.Guard, error) {
@@ -198,6 +210,8 @@ func (e *env) duration(name string, fallback time.Duration) time.Duration {
 	}
 	return d
 }
+
+func (e *env) endpointLimit() int { return e.positiveInt("RELAY_ENDPOINT_LIMIT", 10) }
 
 func (e *env) clock() retry.Clock {
 	v := os.Getenv("RELAY_CLOCK_SPEED")

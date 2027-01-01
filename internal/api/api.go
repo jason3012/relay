@@ -3,17 +3,21 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jason3012/relay/internal/netguard"
@@ -43,6 +47,11 @@ func New(s *store.Store, apiKey string, guard netguard.Guard, log *slog.Logger) 
 	v1.HandleFunc("GET /v1/customers/{customer}/endpoints", checkIDs(srv.listEndpoints))
 	v1.HandleFunc("POST /v1/customers/{customer}/events", checkIDs(srv.createEvent))
 	v1.HandleFunc("GET /v1/customers/{customer}/events/{event}", checkIDs(srv.getEvent))
+	v1.HandleFunc("POST /v1/customers/{customer}/endpoints/{endpoint}/enable", checkIDs(srv.setEnabled(s.EnableEndpoint)))
+	v1.HandleFunc("POST /v1/customers/{customer}/endpoints/{endpoint}/disable", checkIDs(srv.setEnabled(s.DisableEndpoint)))
+	v1.HandleFunc("GET /v1/customers/{customer}/endpoints/{endpoint}/failed", checkIDs(srv.listFailed))
+	v1.HandleFunc("POST /v1/customers/{customer}/endpoints/{endpoint}/replay", checkIDs(srv.replayRange))
+	v1.HandleFunc("POST /v1/customers/{customer}/deliveries/{delivery}/replay", checkIDs(srv.replay))
 
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", requireKey(apiKey, v1))
@@ -73,7 +82,7 @@ func requireKey(apiKey string, next http.Handler) http.Handler {
 // the application would be told to keep retrying.
 func checkIDs(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		for _, name := range []string{"customer", "event"} {
+		for _, name := range []string{"customer", "event", "endpoint", "delivery"} {
 			if id := r.PathValue(name); id != "" && !idPattern.MatchString(id) {
 				writeError(w, http.StatusBadRequest, name+" ID must be 1 to 64 letters, digits, dots, dashes or underscores, and not start with a dot")
 				return
@@ -192,6 +201,67 @@ func (s *server) getEvent(w http.ResponseWriter, r *http.Request) {
 	}{event, deliveries})
 }
 
+func (s *server) setEnabled(change func(context.Context, string, string) (store.Endpoint, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		endpoint, err := change(r.Context(), r.PathValue("customer"), r.PathValue("endpoint"))
+		if err != nil {
+			s.storeError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, endpoint)
+	}
+}
+
+func (s *server) listFailed(w http.ResponseWriter, r *http.Request) {
+	before := int64(math.MaxInt64)
+	if v := r.URL.Query().Get("before"); v != "" {
+		var err error
+		if before, err = strconv.ParseInt(v, 10, 64); err != nil {
+			writeError(w, http.StatusBadRequest, "before must be a delivery ID")
+			return
+		}
+	}
+	failed, err := s.store.ListFailed(r.Context(), r.PathValue("customer"), r.PathValue("endpoint"), before)
+	if err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deliveries": failed})
+}
+
+func (s *server) replay(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("delivery"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if err := s.store.Replay(r.Context(), r.PathValue("customer"), id); err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]int{"replayed": 1})
+}
+
+func (s *server) replayRange(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		From time.Time `json:"from"`
+		To   time.Time `json:"to"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.From.IsZero() || !body.From.Before(body.To) {
+		writeError(w, http.StatusBadRequest, "from and to are required, and from must be earlier")
+		return
+	}
+	count, err := s.store.ReplayRange(r.Context(), r.PathValue("customer"), r.PathValue("endpoint"), body.From, body.To)
+	if err != nil {
+		s.storeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]int64{"replayed": count})
+}
+
 func validEventType(t string) bool {
 	return len(t) <= 128 && eventTypePattern.MatchString(t)
 }
@@ -218,7 +288,7 @@ func (s *server) storeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not found")
-	case errors.Is(err, store.ErrKeyReused):
+	case errors.Is(err, store.ErrKeyReused), errors.Is(err, store.ErrDisabled), errors.Is(err, store.ErrNotFailed):
 		writeError(w, http.StatusConflict, err.Error())
 	default:
 		s.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
