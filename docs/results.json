@@ -1,28 +1,24 @@
 {
   "autoscaling": {
-    "ran": "2027-01-01T20:35:52Z",
-    "commit": "e2e277f",
+    "ran": "2027-01-01T21:46:20Z",
+    "commit": "876134f",
     "setup": "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each.",
-    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running",
     "events": [
-      "35 s: every delivery is accounted for"
+      "43 s: every delivery is accounted for"
     ],
     "rows": [
       [
         "Burst to 6 workers ready",
-        "11 s"
-      ],
-      [
-        "Burst to 7 workers ready",
-        "26 s"
+        "16 s"
       ],
       [
         "Burst to 8 workers ready",
-        "26 s"
+        "31 s"
       ],
       [
         "Last delivery to 1 worker",
-        "51 s"
+        "48 s"
       ]
     ],
     "stats": {
@@ -38,33 +34,33 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 27644.976,
-          "p50": 18204.855,
-          "p95": 26683.866,
-          "p99": 27246.738
+          "max": 35577.458,
+          "p50": 24453.008,
+          "p95": 34648.515,
+          "p99": 35240.078
         },
-        "per_second": 2682
+        "per_second": 1915
       }
     }
   },
   "demo": {
-    "ran": "2027-01-01T20:27:40Z",
-    "commit": "e2e277f",
+    "ran": "2027-01-01T21:34:06Z",
+    "commit": "876134f",
     "setup": "20,000 events for 50 customers with 2 endpoints each, sent over 40 seconds so that every crash happens while events arrive. Waits run 7,200 times faster, so 5 days last 60 seconds. 2 to 4 workers.",
-    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running",
     "events": [
       "0 s: 4 endpoints go down for good",
       "0 s: 2 endpoints stop answering for good",
       "0 s: the burst begins",
       "4 s: 14 more endpoints go down",
       "6 s: kill relay worker (2 processes)",
-      "9 s: kill relay scheduler (1 process)",
+      "9 s: kill relay scheduler (2 processes)",
       "12 s: kill elasticmq (1 process)",
       "16 s: kill postgres (50 processes)",
       "24 s: kill relay api (2 processes)",
-      "30 s: kill relay worker (2 processes)",
+      "30 s: kill relay worker (4 processes)",
       "35 s: the 14 endpoints come back",
-      "115 s: every delivery is accounted for"
+      "107 s: every delivery is accounted for"
     ],
     "rows": [
       [
@@ -73,7 +69,7 @@
       ],
       [
         "Submissions repeated during crashes",
-        "373"
+        "368"
       ],
       [
         "Deliveries expected",
@@ -89,7 +85,7 @@
       ],
       [
         "Received more than once",
-        "43"
+        "41"
       ],
       [
         "**Lost**",
@@ -100,30 +96,38 @@
       "all": {
         "sending": false,
         "confirmed": 20000,
-        "send_retries": 373,
+        "send_retries": 368,
         "expected": 40000,
         "delivered": 37600,
-        "duplicates": 43,
+        "duplicates": 41,
         "failed": 2400,
         "outstanding": 0,
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 34148.888,
-          "p50": 499.973,
-          "p95": 16433.053,
-          "p99": 31016.233
+          "max": 34682.083,
+          "p50": 229.082,
+          "p95": 16505.906,
+          "p99": 31028.508
         },
-        "per_second": 549
+        "per_second": 780
       }
     }
   },
   "isolation": {
-    "ran": "2027-01-01T20:32:39Z",
-    "commit": "e2e277f",
-    "setup": "100 events a second for 30 seconds, for 50 customers with 2 endpoints each. In every second round, 10 customers' endpoints are broken: half answer 500 and half never answer. Only the 40 healthy customers are measured. 2 workers. Each number is the median of 3 rounds, with the lowest and highest in brackets, because one short stall of a shared computer can decide the slowest 1% of a round.",
-    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running",
+    "ran": "2027-01-01T21:40:57Z",
+    "commit": "876134f",
+    "setup": "100 events a second for 30 seconds, for 50 customers with 2 endpoints each. In every second round, 10 customers' endpoints are broken: half answer 500 and half never answer. Only the 40 healthy customers are measured. 2 workers. Each number is the median of 5 rounds, with the lowest and highest in brackets, because one short stall of a shared computer can decide the slowest 1% of a round.",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running",
     "events": [
+      "31 s: every delivery is accounted for",
+      "0 s: 10 endpoints answer 500",
+      "0 s: 10 endpoints never answer",
+      "31 s: every delivery is accounted for",
+      "31 s: every delivery is accounted for",
+      "0 s: 10 endpoints answer 500",
+      "0 s: 10 endpoints never answer",
+      "31 s: every delivery is accounted for",
       "31 s: every delivery is accounted for",
       "0 s: 10 endpoints answer 500",
       "0 s: 10 endpoints never answer",
@@ -140,27 +144,27 @@
     "rows": [
       [
         "All endpoints healthy: half are faster than",
-        "47 ms (45 to 48)"
+        "57 ms (56 to 58)"
       ],
       [
         "All endpoints healthy: 95% are faster than",
-        "88 ms (85 to 90)"
+        "102 ms (102 to 104)"
       ],
       [
         "All endpoints healthy: 99% are faster than",
-        "96 ms (93 to 98)"
+        "111 ms (109 to 112)"
       ],
       [
         "20% of endpoints broken: half are faster than",
-        "42 ms (41 to 46)"
+        "56 ms (52 to 58)"
       ],
       [
         "20% of endpoints broken: 95% are faster than",
-        "82 ms (81 to 94)"
+        "100 ms (98 to 102)"
       ],
       [
         "20% of endpoints broken: 99% are faster than",
-        "91 ms (89 to 236)"
+        "109 ms (106 to 112)"
       ]
     ],
     "stats": {
@@ -176,10 +180,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 714.778,
-          "p50": 45.771,
-          "p95": 93.873,
-          "p99": 235.713
+          "max": 127.243,
+          "p50": 56.559,
+          "p95": 102.186,
+          "p99": 109.139
         },
         "per_second": 160
       },
@@ -195,10 +199,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 120.815,
-          "p50": 41.846,
-          "p95": 82.105,
-          "p99": 90.61
+          "max": 121.016,
+          "p50": 57.577,
+          "p95": 101.215,
+          "p99": 108.717
         },
         "per_second": 160
       },
@@ -214,10 +218,48 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 105.713,
-          "p50": 41.065,
-          "p95": 81.029,
-          "p99": 89.391
+          "max": 120.618,
+          "p50": 56.33,
+          "p95": 100.347,
+          "p99": 108.71
+        },
+        "per_second": 160
+      },
+      "20% of endpoints broken, round 4": {
+        "sending": false,
+        "confirmed": 2400,
+        "send_retries": 0,
+        "expected": 4800,
+        "delivered": 4800,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 123.487,
+          "p50": 52.02,
+          "p95": 97.534,
+          "p99": 105.978
+        },
+        "per_second": 160
+      },
+      "20% of endpoints broken, round 5": {
+        "sending": false,
+        "confirmed": 2400,
+        "send_retries": 0,
+        "expected": 4800,
+        "delivered": 4800,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 224.231,
+          "p50": 53.84,
+          "p95": 100.413,
+          "p99": 111.753
         },
         "per_second": 160
       },
@@ -233,10 +275,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 114.677,
-          "p50": 45.132,
-          "p95": 85.321,
-          "p99": 92.702
+          "max": 173.173,
+          "p50": 57.208,
+          "p95": 102.907,
+          "p99": 110.893
         },
         "per_second": 200
       },
@@ -252,10 +294,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 184.235,
-          "p50": 47.826,
-          "p95": 89.675,
-          "p99": 97.728
+          "max": 131.575,
+          "p50": 56.482,
+          "p95": 102.148,
+          "p99": 112.214
         },
         "per_second": 200
       },
@@ -271,35 +313,73 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 193.361,
-          "p50": 47.003,
-          "p95": 87.951,
-          "p99": 95.904
+          "max": 280.381,
+          "p50": 56.215,
+          "p95": 101.803,
+          "p99": 110.303
+        },
+        "per_second": 200
+      },
+      "All endpoints healthy, round 4": {
+        "sending": false,
+        "confirmed": 2400,
+        "send_retries": 0,
+        "expected": 4800,
+        "delivered": 4800,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 133.125,
+          "p50": 57.017,
+          "p95": 102.166,
+          "p99": 109.011
+        },
+        "per_second": 200
+      },
+      "All endpoints healthy, round 5": {
+        "sending": false,
+        "confirmed": 2400,
+        "send_retries": 0,
+        "expected": 4800,
+        "delivered": 4800,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 127.282,
+          "p50": 58.035,
+          "p95": 104.022,
+          "p99": 111.821
         },
         "per_second": 200
       }
     }
   },
   "latency": {
-    "ran": "2027-01-01T20:31:54Z",
-    "commit": "e2e277f",
+    "ran": "2027-01-01T21:40:14Z",
+    "commit": "876134f",
     "setup": "100 events a second for 40 seconds, for 50 customers with 2 endpoints each. Endpoints answer within 20 ms, which is included. 2 workers.",
-    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running",
     "events": [
-      "40 s: every delivery is accounted for"
+      "41 s: every delivery is accounted for"
     ],
     "rows": [
       [
         "half are faster than",
-        "41 ms"
+        "59 ms"
       ],
       [
         "95% are faster than",
-        "82 ms"
+        "105 ms"
       ],
       [
         "99% are faster than",
-        "90 ms"
+        "112 ms"
       ]
     ],
     "stats": {
@@ -315,35 +395,57 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 5036.032,
-          "p50": 40.701,
-          "p95": 81.747,
-          "p99": 89.779
+          "max": 147.913,
+          "p50": 58.707,
+          "p95": 104.717,
+          "p99": 112.327
         },
         "per_second": 200
       }
     }
   },
   "throughput": {
-    "ran": "2027-01-01T20:30:13Z",
-    "commit": "e2e277f",
-    "setup": "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 20 ms. 4 workers.",
-    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running",
+    "ran": "2027-01-01T21:36:30Z",
+    "commit": "876134f",
+    "setup": "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 20 ms. 4 workers. Each number is the median of 3 rounds, with the lowest and highest in brackets. The other rows show what was busy and what was waiting during the rounds.",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running",
     "events": [
-      "34 s: every delivery is accounted for"
+      "35 s: every delivery is accounted for",
+      "35 s: every delivery is accounted for",
+      "68 s: every delivery is accounted for"
     ],
     "rows": [
       [
-        "Deliveries per second, median",
-        "2,364"
+        "Deliveries per second",
+        "2884 (1040 to 3024)"
       ],
       [
-        "Deliveries made",
-        "80,000"
+        "CPUs in use, all of Docker",
+        "6.3 of 8 (6.2 to 7.0)"
+      ],
+      [
+        "CPUs in use, Postgres",
+        "2.8 (2.7 to 5.0)"
+      ],
+      [
+        "Schedulers working, of 2",
+        "0.8 (0.8 to 1.1)"
+      ],
+      [
+        "Messages waiting in the queue, of at most 1,000",
+        "833 (688 to 929)"
+      ],
+      [
+        "Time each worker spent picking up messages, mid-round",
+        "100% (100 to 100)"
+      ],
+      [
+        "Worker slots in use",
+        "3% (2 to 4)"
       ]
     ],
     "stats": {
-      "all": {
+      "round 1": {
         "sending": false,
         "confirmed": 40000,
         "send_retries": 0,
@@ -355,12 +457,50 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 14008.036,
-          "p50": 10224.736,
-          "p95": 13715.251,
-          "p99": 13942.718
+          "max": 15072.577,
+          "p50": 10867.634,
+          "p95": 14965.575,
+          "p99": 15007.222
         },
-        "per_second": 2364
+        "per_second": 3024
+      },
+      "round 2": {
+        "sending": false,
+        "confirmed": 40000,
+        "send_retries": 0,
+        "expected": 80000,
+        "delivered": 80000,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 16329.44,
+          "p50": 9095.298,
+          "p95": 15333.344,
+          "p99": 16178.499
+        },
+        "per_second": 2884
+      },
+      "round 3": {
+        "sending": false,
+        "confirmed": 40000,
+        "send_retries": 0,
+        "expected": 80000,
+        "delivered": 80000,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 31092.328,
+          "p50": 18349.372,
+          "p95": 30132.95,
+          "p99": 30880.85
+        },
+        "per_second": 1040
       }
     }
   }

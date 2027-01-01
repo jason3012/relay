@@ -32,6 +32,7 @@ Bugs from building the core that were hard to find or easy to repeat.
 - **Say "measured" only when a script measured it.** ADR 0001 claimed it for Postgres as the throughput limit, and nothing had. Once measured, the limit was workers picking up one batch at a time.
 - **A busy part is not proof of the limit.** The scheduler was busy too. What settled it was where work waited: the queue was full and the slots behind it were idle.
 - **Leave the system as safe as you found it.** The demo used to leave the private-address exception on and the clock 7,200 times too fast. It now puts the normal settings back, also when it is stopped.
+- **Repeat rounds to see what one round hides.** One throughput round in three runs at about a third of the normal speed, with Postgres far busier. Single runs never showed it. Issue #15 tracks the cause.
 - **Measure on a quiet computer.** A game running beside Docker once made a build that takes seconds hang for 45 minutes. Check `uptime` first.
 
 ## Cluster
