@@ -42,6 +42,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
+		began := time.Now()
 		for _, step := range []struct {
 			name string
 			run  func(context.Context) error
@@ -59,6 +60,7 @@ func (s *Scheduler) Run(ctx context.Context) {
 				s.Log.Error("scheduler step failed", "step", step.name, "error", err)
 			}
 		}
+		metrics.RoundSeconds.Observe(time.Since(began).Seconds())
 		select {
 		case <-ctx.Done():
 			return

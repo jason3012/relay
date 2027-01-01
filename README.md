@@ -17,11 +17,12 @@ You need Docker, [kind](https://kind.sigs.k8s.io), kubectl, Helm and Go 1.25.
 make demo
 ```
 
-This builds Relay, starts it on a local Kubernetes cluster, and sends 20,000 events over 40 seconds. Meanwhile it breaks endpoints and kills workers, the scheduler, the queue, the API and Postgres. At the end it accounts for every delivery. The dashboard is at http://localhost:13000 while it runs.
+This builds Relay, starts it on a local Kubernetes cluster (the first time takes a few minutes), and sends 20,000 events over 40 seconds. Meanwhile it breaks endpoints and kills workers, the scheduler, the queue, the API and Postgres. At the end it accounts for every delivery. The dashboard is at http://localhost:13000 while it runs.
 
 | Command | What it does |
 |---|---|
 | `make up` | Start Relay without the demo |
+| `make demo` | Start Relay, run the demo, and update its part of `docs/results.md` |
 | `make measure` | Run the demo and every measurement, and write `docs/results.md` |
 | `make test` | Run the tests, which start Postgres and the SQS emulator in Docker |
 | `make down` | Delete the local cluster |
@@ -87,10 +88,13 @@ Creating an endpoint returns its signing secret, once. Requests are signed as [S
 ## Known limits
 
 - Deliveries can arrive more than once and out of order.
+- There is one Postgres, on one disk, with no copy. Crashes lose nothing, but losing that disk loses everything on it.
+- One endpoint gets at most `endpointLimit` deliveries (10) each time the scheduler looks, which is every 100 ms. An endpoint that should get more than about 100 a second falls behind, however fast it answers.
+- Replaying a very large time range is one database change. If it takes longer than the API's 10 seconds, nothing is replayed, and the range has to be split.
 - Nothing is deleted automatically. An abandoned endpoint keeps adding to the failed list.
 - Signing secrets are stored unencrypted, because Relay needs them to sign.
 - The scheduler looks at every endpoint each round, which suits thousands of endpoints, not millions.
-- Many slow endpoints together can still delay healthy ones. Each worker has 200 requests in progress at most, and one endpoint can hold 10 of them. So about 20 endpoints that stop answering at the same moment can fill one worker, until they are paused or autoscaling adds more. An endpoint that answers, but takes seconds, is never paused.
+- Many slow endpoints together can still delay healthy ones. Each worker has 200 requests in progress at most, and one endpoint can hold 10 of them. So about 20 endpoints that stop answering at the same moment can fill one worker, until they are paused or autoscaling adds more. An endpoint that answers, but takes seconds, is never paused, so its effect lasts as long as its traffic does.
 
 ## Documents
 

@@ -13,4 +13,4 @@ Relay must never lose an accepted event, and SQS can delay a message by at most 
 - **Per-endpoint limits apply before queuing.** A slow endpoint cannot fill the capped queue or occupy every worker. Its excess deliveries wait in Postgres.
 - **Autoscaling sees only the capped queue.** The cap must be larger than the queue length that triggers the maximum worker count, or autoscaling will never reach it.
 - **A worker can crash after sending but before recording the result.** The delivery is sent again with the same message ID. This is the accepted at-least-once duplicate, and a test must kill a worker at exactly this point.
-- **Postgres is the likely throughput limit**, because each delivery writes to it several times. This is measured, not assumed.
+- **Workers picking up messages set the throughput limit**, not Postgres, which this decision first assumed. A worker receives, claims and deletes one batch of ten before it starts the next. `make measure` shows workers doing that nearly all the time, while the queue is almost full and few of their slots are used.

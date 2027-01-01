@@ -27,7 +27,11 @@ Bugs from building the core that were hard to find or easy to repeat.
 - **Hold a transaction open to test a race.** That gives the same result every time. Hoping two goroutines meet does not.
 - **Check that a crash test crashes during the work.** The demo's first version sent every event before Postgres and the API were killed, so it proved nothing about intake. Zero repeated submissions was the clue.
 
-- **One short round says little about the slowest 1%.** With nothing broken, it ranged from 113 to 451 ms between rounds, because one stall of a shared laptop decides it. Isolation is therefore measured in three pairs of rounds, and reported with its range.
+- **One short round says little about the slowest 1%.** With nothing broken, it ranged from 113 to 451 ms between rounds, because one stall of a shared laptop can decide it. Isolation is therefore measured in several pairs of rounds, and reported with its range.
+- **Record the bad result too.** The first official run (commit `5c1b32b`) had a slowest 1% of 1,036 ms with broken endpoints, against 176 ms with none. Relay itself did not change before the published run, only the measuring did. Later rounds with broken endpoints ranged from 89 to 361 ms, so it has not come back, but its cause was never found.
+- **Say "measured" only when a script measured it.** ADR 0001 claimed it for Postgres as the throughput limit, and nothing had. Once measured, the limit was workers picking up one batch at a time.
+- **A busy part is not proof of the limit.** The scheduler was busy too. What settled it was where work waited: the queue was full and the slots behind it were idle.
+- **Leave the system as safe as you found it.** The demo used to leave the private-address exception on and the clock 7,200 times too fast. It now puts the normal settings back, also when it is stopped.
 - **Measure on a quiet computer.** A game running beside Docker once made a build that takes seconds hang for 45 minutes. Check `uptime` first.
 
 ## Cluster

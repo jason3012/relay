@@ -14,4 +14,4 @@ An application sends an event once, and each matching endpoint receives it, sign
 `check.sh drive` sends 20 events through the demo's endpoints, and then one event twice by hand. Proof: 40 distinct deliveries with no bad signatures, and the repeat returns the same event ID with status 200.
 
 ## Gotchas
-- The demo's endpoints have private addresses, so the chart needs `allowPrivateAddresses`. The script sets it, and `make up` removes it.
+- The demo's endpoints have private addresses, so the chart needs `allowPrivateAddresses`. The script sets it, and puts the normal settings back at the end.
