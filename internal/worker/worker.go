@@ -4,14 +4,18 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/queue"
 	"github.com/jason3012/relay/internal/retry"
 	"github.com/jason3012/relay/internal/signing"
@@ -23,6 +27,7 @@ type Worker struct {
 	Queue *queue.Queue
 	Log   *slog.Logger
 	Clock retry.Clock
+	Guard netguard.Guard
 	// Concurrency is the most requests in progress at once.
 	Concurrency int
 	// Timeout limits one whole request.
@@ -34,7 +39,7 @@ type Worker struct {
 
 // Run works until ctx ends, then finishes the requests already in progress.
 func (w *Worker) Run(ctx context.Context) {
-	client := newClient(w.Concurrency)
+	client := newClient(w.Guard, w.Concurrency)
 	slots := make(chan struct{}, w.Concurrency)
 	var sending sync.WaitGroup
 	defer sending.Wait()
@@ -141,7 +146,7 @@ func send(ctx context.Context, client *http.Client, c store.Claim) store.Result 
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return failed(0, err)
+		return failed(0, describe(err))
 	}
 	defer res.Body.Close()
 	// Reading a short body lets the connection be used again.
@@ -150,6 +155,27 @@ func send(ctx context.Context, client *http.Client, c store.Claim) store.Result 
 		return failed(res.StatusCode, fmt.Errorf("endpoint answered %d", res.StatusCode))
 	}
 	return store.Result{Outcome: store.Succeeded, StatusCode: res.StatusCode}
+}
+
+// describe explains a failed request without the addresses in Go's own errors.
+// Customers can see these, and they would reveal what Relay's network looks like.
+func describe(err error) error {
+	var dns *net.DNSError
+	var timeout net.Error
+	var tlsErr *tls.CertificateVerificationError
+	switch {
+	case errors.Is(err, netguard.ErrBlocked):
+		return netguard.ErrBlocked
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return errors.New("the endpoint took too long to answer")
+	case errors.As(err, &dns):
+		return errors.New("the host name could not be found")
+	case errors.As(err, &tlsErr):
+		return errors.New("the endpoint's certificate is not valid")
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return errors.New("the endpoint refused the connection")
+	}
+	return errors.New("the connection failed")
 }
 
 func failed(status int, err error) store.Result {
@@ -167,10 +193,12 @@ func payload(c store.Claim) []byte {
 	return b.Bytes()
 }
 
-func newClient(concurrency int) *http.Client {
+func newClient(guard netguard.Guard, concurrency int) *http.Client {
 	return &http.Client{
+		// Proxy stays unset. Through a proxy, the guard would check the proxy's
+		// address and not the endpoint's.
 		Transport: &http.Transport{
-			DialContext:            (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			DialContext:            (&net.Dialer{Timeout: 10 * time.Second, Control: guard.Control}).DialContext,
 			TLSHandshakeTimeout:    10 * time.Second,
 			MaxIdleConns:           concurrency,
 			MaxIdleConnsPerHost:    10,

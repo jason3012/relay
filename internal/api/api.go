@@ -10,11 +10,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/store"
 )
 
@@ -28,11 +30,12 @@ var (
 
 type server struct {
 	store *store.Store
+	guard netguard.Guard
 	log   *slog.Logger
 }
 
-func New(s *store.Store, apiKey string, log *slog.Logger) http.Handler {
-	srv := &server{store: s, log: log}
+func New(s *store.Store, apiKey string, guard netguard.Guard, log *slog.Logger) http.Handler {
+	srv := &server{store: s, guard: guard, log: log}
 
 	v1 := http.NewServeMux()
 	v1.HandleFunc("PUT /v1/customers/{customer}", srv.putCustomer)
@@ -98,7 +101,7 @@ func (s *server) createEndpoint(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if problem := checkURL(body.URL); problem != "" {
+	if problem := s.checkURL(body.URL); problem != "" {
 		writeError(w, http.StatusBadRequest, problem)
 		return
 	}
@@ -183,7 +186,9 @@ func validEventType(t string) bool {
 	return len(t) <= 128 && eventTypePattern.MatchString(t)
 }
 
-func checkURL(raw string) string {
+// checkURL catches plain mistakes early. It cannot prove a URL is safe, because
+// a name can point somewhere else later. The worker checks each connection.
+func (s *server) checkURL(raw string) string {
 	u, err := url.Parse(raw)
 	switch {
 	case err != nil || len(raw) > 2048 || u.Hostname() == "":
@@ -192,6 +197,9 @@ func checkURL(raw string) string {
 		return "url must start with http:// or https://"
 	case u.User != nil:
 		return "url must not contain a username or password"
+	}
+	if addr, err := netip.ParseAddr(u.Hostname()); err == nil && !s.guard.Allows(addr) {
+		return "url must not use a private or reserved address"
 	}
 	return ""
 }
