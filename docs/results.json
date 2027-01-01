@@ -1,0 +1,283 @@
+{
+  "autoscaling": {
+    "ran": "2027-01-01T20:18:46Z",
+    "commit": "187c736",
+    "setup": "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each.",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running",
+    "events": [
+      "41 s: every delivery is accounted for"
+    ],
+    "rows": [
+      [
+        "Burst to 2 workers ready",
+        "16 s"
+      ],
+      [
+        "Burst to 6 workers ready",
+        "16 s"
+      ],
+      [
+        "Burst to 8 workers ready",
+        "32 s"
+      ],
+      [
+        "Last delivery to 1 worker",
+        "49 s"
+      ]
+    ],
+    "stats": {
+      "all": {
+        "sending": false,
+        "confirmed": 40000,
+        "send_retries": 0,
+        "expected": 80000,
+        "delivered": 80000,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 33029.897,
+          "p50": 22022.2,
+          "p95": 31993.872,
+          "p99": 32559.061
+        },
+        "per_second": 2502
+      }
+    }
+  },
+  "demo": {
+    "ran": "2027-01-01T20:13:30Z",
+    "commit": "187c736",
+    "setup": "20,000 events for 50 customers with 2 endpoints each, sent over 40 seconds so that every crash happens while events arrive. Waits run 7,200 times faster, so 5 days last 60 seconds. 2 to 4 workers.",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running",
+    "events": [
+      "0 s: 4 endpoints go down for good",
+      "0 s: 2 endpoints stop answering for good",
+      "0 s: the burst begins",
+      "4 s: 14 more endpoints go down",
+      "6 s: kill relay worker (2 processes)",
+      "9 s: kill relay scheduler (1 processes)",
+      "12 s: kill elasticmq (1 processes)",
+      "16 s: kill postgres (50 processes)",
+      "24 s: kill relay api (2 processes)",
+      "30 s: kill relay worker (2 processes)",
+      "35 s: the 14 endpoints come back",
+      "117 s: every delivery is accounted for"
+    ],
+    "rows": [
+      [
+        "Events sent and confirmed",
+        "20,000"
+      ],
+      [
+        "Submissions repeated during crashes",
+        "344"
+      ],
+      [
+        "Deliveries expected",
+        "40,000"
+      ],
+      [
+        "Delivered",
+        "37,600"
+      ],
+      [
+        "Failed and kept for replay",
+        "2,400"
+      ],
+      [
+        "Received more than once",
+        "49"
+      ],
+      [
+        "**Lost**",
+        "**0**"
+      ]
+    ],
+    "stats": {
+      "all": {
+        "sending": false,
+        "confirmed": 20000,
+        "send_retries": 344,
+        "expected": 40000,
+        "delivered": 37600,
+        "duplicates": 49,
+        "failed": 2400,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 40719.436,
+          "p50": 8082.061,
+          "p95": 30241.458,
+          "p99": 36861.133
+        },
+        "per_second": 0
+      }
+    }
+  },
+  "isolation": {
+    "ran": "2027-01-01T20:17:41Z",
+    "commit": "187c736",
+    "setup": "100 events a second for 30 seconds, for 50 customers with 2 endpoints each, twice. The second time, 10 customers' endpoints are broken: half answer 500 and half never answer. Only the 40 healthy customers are measured. 2 workers.",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running",
+    "events": [
+      "31 s: every delivery is accounted for",
+      "0 s: 10 endpoints answer 500",
+      "0 s: 10 endpoints never answer",
+      "31 s: every delivery is accounted for"
+    ],
+    "rows": [
+      [
+        "All endpoints healthy: half are faster than",
+        "60 ms"
+      ],
+      [
+        "All endpoints healthy: 95% are faster than",
+        "109 ms"
+      ],
+      [
+        "All endpoints healthy: 99% are faster than",
+        "176 ms"
+      ],
+      [
+        "20% of endpoints broken: half are faster than",
+        "69 ms"
+      ],
+      [
+        "20% of endpoints broken: 95% are faster than",
+        "139 ms"
+      ],
+      [
+        "20% of endpoints broken: 99% are faster than",
+        "1036 ms"
+      ]
+    ],
+    "stats": {
+      "20% of endpoints broken": {
+        "sending": false,
+        "confirmed": 2400,
+        "send_retries": 0,
+        "expected": 4800,
+        "delivered": 4800,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 1265.61,
+          "p50": 68.607,
+          "p95": 139.157,
+          "p99": 1035.635
+        },
+        "per_second": 160
+      },
+      "All endpoints healthy": {
+        "sending": false,
+        "confirmed": 2400,
+        "send_retries": 0,
+        "expected": 4800,
+        "delivered": 4800,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 354.502,
+          "p50": 60.36,
+          "p95": 109.302,
+          "p99": 175.712
+        },
+        "per_second": 200
+      }
+    }
+  },
+  "latency": {
+    "ran": "2027-01-01T20:16:59Z",
+    "commit": "187c736",
+    "setup": "100 events a second for 40 seconds, for 50 customers with 2 endpoints each. Endpoints answer within 20 ms, which is included. 2 workers.",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running",
+    "events": [
+      "40 s: every delivery is accounted for"
+    ],
+    "rows": [
+      [
+        "half are faster than",
+        "65 ms"
+      ],
+      [
+        "95% are faster than",
+        "110 ms"
+      ],
+      [
+        "99% are faster than",
+        "118 ms"
+      ]
+    ],
+    "stats": {
+      "all": {
+        "sending": false,
+        "confirmed": 4000,
+        "send_retries": 0,
+        "expected": 8000,
+        "delivered": 8000,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 5045.573,
+          "p50": 65.372,
+          "p95": 110.426,
+          "p99": 117.936
+        },
+        "per_second": 200
+      }
+    }
+  },
+  "throughput": {
+    "ran": "2027-01-01T20:15:48Z",
+    "commit": "187c736",
+    "setup": "40,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 20 ms. 4 workers.",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running",
+    "events": [
+      "23 s: every delivery is accounted for"
+    ],
+    "rows": [
+      [
+        "Deliveries per second, median",
+        "3,165"
+      ],
+      [
+        "Deliveries made",
+        "80,000"
+      ]
+    ],
+    "stats": {
+      "all": {
+        "sending": false,
+        "confirmed": 40000,
+        "send_retries": 0,
+        "expected": 80000,
+        "delivered": 80000,
+        "duplicates": 0,
+        "failed": 0,
+        "outstanding": 0,
+        "unexpected": 0,
+        "bad_signatures": 0,
+        "latency_millis": {
+          "max": 11657.448,
+          "p50": 7692.237,
+          "p95": 11324.788,
+          "p99": 11593.609
+        },
+        "per_second": 3165
+      }
+    }
+  }
+}
