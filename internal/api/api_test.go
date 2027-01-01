@@ -20,9 +20,10 @@ import (
 const apiKey = "test-key-0123456789"
 
 type client struct {
-	t   *testing.T
-	url string
-	key string
+	t     *testing.T
+	url   string
+	key   string
+	store *store.Store
 }
 
 func start(t *testing.T) client {
@@ -38,7 +39,7 @@ func start(t *testing.T) client {
 	}
 	srv := httptest.NewServer(api.New(s, apiKey, slog.New(slog.DiscardHandler)))
 	t.Cleanup(srv.Close)
-	return client{t, srv.URL, apiKey}
+	return client{t, srv.URL, apiKey, s}
 }
 
 // do sends a request and returns the status and decoded response.
@@ -188,6 +189,10 @@ func TestRejectedRequests(t *testing.T) {
 		{"not JSON", "POST", events, `{`, 400},
 		{"invalid UTF-8", "POST", events, "{\"key\":\"k\",\"type\":\"a\",\"data\":\"\xff\"}", 400},
 		{"too big", "POST", events, big, 413},
+		{"null in customer ID", "POST", "/v1/customers/%00/events", `{"key":"k","type":"a","data":1}`, 400},
+		{"invalid UTF-8 in customer ID", "GET", "/v1/customers/%ff/endpoints", ``, 400},
+		{"null in event ID", "GET", events + "/%00", ``, 400},
+		{"unknown event", "GET", events + "/evt_x", ``, 404},
 		{"null in name", "PUT", "/v1/customers/x", `{"name":"\u0000"}`, 400},
 		{"bad customer ID", "PUT", "/v1/customers/a%20b", `{"name":"x"}`, 400},
 		{"no event types", "POST", endpoints, `{"url":"https://e.com","event_types":[]}`, 400},
@@ -204,6 +209,16 @@ func TestRejectedRequests(t *testing.T) {
 	c.must(401, "POST", events, `{"key":"k","type":"a","data":1}`)
 	c.key = ""
 	c.must(401, "GET", endpoints, "")
+}
+
+// A 503 tells the application to send the event again, so it must never be
+// mistaken for a confirmation or a permanent rejection.
+func TestDatabaseFailureIsNotConfirmed(t *testing.T) {
+	c := start(t)
+	c.must(200, "PUT", "/v1/customers/acme", `{"name":"Acme"}`)
+	c.store.Close()
+	c.must(503, "POST", "/v1/customers/acme/events", `{"key":"k","type":"a","data":1}`)
+	c.must(503, "GET", "/healthz", "")
 }
 
 func TestSecretIsShownOnlyOnce(t *testing.T) {
