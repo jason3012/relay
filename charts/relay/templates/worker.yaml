@@ -30,7 +30,7 @@ spec:
           {{- include "relay.metrics" . | nindent 10 }}
           resources:
             requests: {cpu: 50m, memory: 32Mi}
-            limits: {memory: 256Mi}
+            limits: {memory: 512Mi}
           securityContext: {{- include "relay.security" . | nindent 12 }}
 ---
 apiVersion: keda.sh/v1alpha1

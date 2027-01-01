@@ -16,6 +16,10 @@ Bugs from building the core that were hard to find or easy to repeat.
 - **SQS hides a message that was handed to a dead worker.** A short visibility timeout brings it back quickly. Claims in Postgres prevent it from being sent twice.
 - **A late success proves little.** A request that began before a pause can succeed during it. It must not end the pause.
 
+## Isolation
+
+- **Per-endpoint limits protect the queue, not the workers.** Ten endpoints that never answered held 10 requests each, which was every slot two workers had. 5% of healthy deliveries then took over 10 seconds. Requests mostly wait, so each worker now has 200 slots instead of 50, and healthy deliveries barely notice. The measurement found this. No test had.
+
 ## Tests
 
 - **Break the rule on purpose.** Twelve isolation rules were broken one at a time to check that a test noticed. One test did not.

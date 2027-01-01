@@ -133,7 +133,7 @@ func runWorker(ctx context.Context, log *slog.Logger, s *store.Store) error {
 		Log:         log,
 		Clock:       clock,
 		Rules:       rules(clock, e.endpointLimit()),
-		Concurrency: e.positiveInt("RELAY_CONCURRENCY", 50),
+		Concurrency: e.positiveInt("RELAY_CONCURRENCY", 200),
 		Timeout:     e.duration("RELAY_TIMEOUT", 15*time.Second),
 		Lease:       e.duration("RELAY_LEASE", 30*time.Second),
 	}

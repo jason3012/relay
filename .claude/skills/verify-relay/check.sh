@@ -35,8 +35,9 @@ doctor() {
       fail "$component runs an old image, run make up"
   done
   curl -sSf -m 5 "$api/healthz" >/dev/null || fail "the API does not answer"
-  curl -sSf -m 5 -H 'Authorization: Bearer local-development-key' "$api/v1/customers/nobody/endpoints" >/dev/null ||
-    fail "the API refuses the local key"
+  # A customer that does not exist: 404 means the key was accepted.
+  [ "$(curl -sS -m 5 -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer local-development-key' \
+    "$api/v1/customers/nobody/endpoints")" = 404 ] || fail "the API refuses the local key"
   ok "ready to drive"
 }
 
@@ -48,7 +49,7 @@ drive() {
   mkdir -p "$evidence"
   helm upgrade relay charts/relay --reset-then-reuse-values --wait --timeout 3m \
     --set clockSpeed=1 --set allowPrivateAddresses=10.96.0.0/12 >/dev/null
-  kubectl exec postgres-0 -- psql -U relay -qc 'TRUNCATE customers CASCADE'
+  kubectl exec postgres-0 -- psql -U relay -qc 'SET client_min_messages = warning' -c 'TRUNCATE customers CASCADE'
   until_true "the demo has one customer with two endpoints" curl -sf -m 30 -o /dev/null -X POST "$demo/setup" -d '{"customers": 1, "answer_millis": 20}'
   customer=$(kubectl exec postgres-0 -- psql -U relay -Atc 'SELECT id FROM customers')
 

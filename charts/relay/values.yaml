@@ -34,7 +34,10 @@ scheduler:
   # One works at a time. The other takes over if it stops.
   replicas: 2
 worker:
-  concurrency: 50
+  # Requests each worker has in progress at once. An endpoint that never answers
+  # holds endpointLimit of them for 15 seconds, until it is paused. Requests
+  # mostly wait, so a high number costs little.
+  concurrency: 200
   minReplicas: 1
   maxReplicas: 8
   # KEDA aims for this many waiting messages for each worker.
