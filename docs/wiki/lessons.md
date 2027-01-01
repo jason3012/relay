@@ -27,6 +27,9 @@ Bugs from building the core that were hard to find or easy to repeat.
 - **Hold a transaction open to test a race.** That gives the same result every time. Hoping two goroutines meet does not.
 - **Check that a crash test crashes during the work.** The demo's first version sent every event before Postgres and the API were killed, so it proved nothing about intake. Zero repeated submissions was the clue.
 
+- **One short round says little about the slowest 1%.** With nothing broken, it ranged from 113 to 451 ms between rounds, because one stall of a shared laptop decides it. Isolation is therefore measured in three pairs of rounds, and reported with its range.
+- **Measure on a quiet computer.** A game running beside Docker once made a build that takes seconds hang for 45 minutes. Check `uptime` first.
+
 ## Cluster
 
 - **KEDA resolves names from its own namespace**, so the queue's address needs the namespace in it.

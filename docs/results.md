@@ -11,11 +11,11 @@ The customers' endpoints do the counting, not Relay. All of it, including the se
 | | |
 |---|---|
 | Events sent and confirmed | 20,000 |
-| Submissions repeated during crashes | 344 |
+| Submissions repeated during crashes | 373 |
 | Deliveries expected | 40,000 |
 | Delivered | 37,600 |
 | Failed and kept for replay | 2,400 |
-| Received more than once | 49 |
+| Received more than once | 43 |
 | **Lost** | **0** |
 
 What happened:
@@ -25,15 +25,15 @@ What happened:
 - 0 s: the burst begins
 - 4 s: 14 more endpoints go down
 - 6 s: kill relay worker (2 processes)
-- 9 s: kill relay scheduler (1 processes)
-- 12 s: kill elasticmq (1 processes)
+- 9 s: kill relay scheduler (1 process)
+- 12 s: kill elasticmq (1 process)
 - 16 s: kill postgres (50 processes)
 - 24 s: kill relay api (2 processes)
 - 30 s: kill relay worker (2 processes)
 - 35 s: the 14 endpoints come back
-- 117 s: every delivery is accounted for
+- 115 s: every delivery is accounted for
 
-2027-01-01 20:13 UTC, commit 187c736. Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running.
+2027-01-01 20:27 UTC, commit e2e277f. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running.
 
 ## Deliveries per second
 
@@ -41,10 +41,10 @@ What happened:
 
 | | |
 |---|---|
-| Deliveries per second, median | 3,165 |
+| Deliveries per second, median | 2,364 |
 | Deliveries made | 80,000 |
 
-2027-01-01 20:15 UTC, commit 187c736. Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running.
+2027-01-01 20:30 UTC, commit e2e277f. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running.
 
 ## Delivery latency
 
@@ -52,26 +52,26 @@ What happened:
 
 | | |
 |---|---|
-| half are faster than | 65 ms |
-| 95% are faster than | 110 ms |
-| 99% are faster than | 118 ms |
+| half are faster than | 41 ms |
+| 95% are faster than | 82 ms |
+| 99% are faster than | 90 ms |
 
-2027-01-01 20:16 UTC, commit 187c736. Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running.
+2027-01-01 20:31 UTC, commit e2e277f. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running.
 
 ## Effect of broken endpoints on healthy ones
 
-100 events a second for 30 seconds, for 50 customers with 2 endpoints each, twice. The second time, 10 customers' endpoints are broken: half answer 500 and half never answer. Only the 40 healthy customers are measured. 2 workers.
+100 events a second for 30 seconds, for 50 customers with 2 endpoints each. In every second round, 10 customers' endpoints are broken: half answer 500 and half never answer. Only the 40 healthy customers are measured. 2 workers. Each number is the median of 3 rounds, with the lowest and highest in brackets, because one short stall of a shared computer can decide the slowest 1% of a round.
 
 | | |
 |---|---|
-| All endpoints healthy: half are faster than | 60 ms |
-| All endpoints healthy: 95% are faster than | 109 ms |
-| All endpoints healthy: 99% are faster than | 176 ms |
-| 20% of endpoints broken: half are faster than | 69 ms |
-| 20% of endpoints broken: 95% are faster than | 139 ms |
-| 20% of endpoints broken: 99% are faster than | 1036 ms |
+| All endpoints healthy: half are faster than | 47 ms (45 to 48) |
+| All endpoints healthy: 95% are faster than | 88 ms (85 to 90) |
+| All endpoints healthy: 99% are faster than | 96 ms (93 to 98) |
+| 20% of endpoints broken: half are faster than | 42 ms (41 to 46) |
+| 20% of endpoints broken: 95% are faster than | 82 ms (81 to 94) |
+| 20% of endpoints broken: 99% are faster than | 91 ms (89 to 236) |
 
-2027-01-01 20:17 UTC, commit 187c736. Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running.
+2027-01-01 20:32 UTC, commit e2e277f. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running.
 
 ## Autoscaling speed
 
@@ -79,9 +79,9 @@ What happened:
 
 | | |
 |---|---|
-| Burst to 2 workers ready | 16 s |
-| Burst to 6 workers ready | 16 s |
-| Burst to 8 workers ready | 32 s |
-| Last delivery to 1 worker | 49 s |
+| Burst to 6 workers ready | 11 s |
+| Burst to 7 workers ready | 26 s |
+| Burst to 8 workers ready | 26 s |
+| Last delivery to 1 worker | 51 s |
 
-2027-01-01 20:18 UTC, commit 187c736. Apple M1 Pro, Docker with 8 CPUs and 8319770624 bytes of memory, 3 unrelated containers running.
+2027-01-01 20:35 UTC, commit e2e277f. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 3 other containers running.
