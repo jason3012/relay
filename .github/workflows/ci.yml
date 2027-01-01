@@ -22,3 +22,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --tag relay:ci .
+      # The image must start, and the chart must refuse settings that would
+      # stop autoscaling early.
+      - run: docker run --rm relay:ci 2>&1 | grep usage
+      - run: helm template charts/relay > /dev/null
+      - run: helm template charts/relay --set queueCap=400 2>&1 | grep "queueCap must be larger"
