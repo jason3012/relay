@@ -125,9 +125,9 @@ func (s *Store) QueueDue(ctx context.Context, limits Limits, timeout time.Durati
 				ORDER BY turn, due_at
 				LIMIT greatest(0, $1 - (SELECT count(*) FROM deliveries WHERE state = 'queued'))
 			)
-			UPDATE deliveries d SET state = 'queued', due_at = now() + $3
-			FROM chosen WHERE d.id = chosen.id AND d.state = 'waiting'
-			RETURNING d.id`, limits.Queue, limits.Endpoint, timeout, limits.Slow)
+			UPDATE deliveries SET state = 'queued', due_at = now() + $3
+			WHERE id = ANY (ARRAY(SELECT id FROM chosen)) AND state = 'waiting'
+			RETURNING id`, limits.Queue, limits.Endpoint, timeout, limits.Slow)
 		if err != nil {
 			return err
 		}
