@@ -80,6 +80,45 @@ What happened:
 
 2027-01-01 23:11 UTC, commit 4dfb3d4. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running.
 
+## Effect of many slow endpoints on healthy ones
+
+For 30 seconds, 60 events a second for 40 healthy customers and 150 a second for 50 others, with 2 endpoints each. All answer within 20 ms, or some of the others take 5 seconds, and get more than they can take. In the burst, the others get 500 events at once instead, which is 10 deliveries for each endpoint. Only the 40 healthy customers are measured. 1 worker. Each number is the median of 5 rounds, with the lowest and highest in brackets. The rows for the first 5 seconds show what happens while Relay finds out who is slow. The rounds with no endpoint slow do the most work, because all their deliveries finish.
+
+| | |
+|---|---|
+| 100 endpoints slow: deliveries lost, slow ones included | 0 of 12600 |
+| Burst to 100 slow endpoints: deliveries lost, slow ones included | 0 of 4600 |
+| No endpoint slow: half are faster than | 51 ms (49 to 56) |
+| No endpoint slow: 95% are faster than | 77 ms (74 to 317) |
+| No endpoint slow: 99% are faster than | 107 ms (85 to 439) |
+| No endpoint slow: slowest delivery | 692 ms (129 to 5054) |
+| No endpoint slow, first 5 seconds: half are faster than | 52 ms (51 to 72) |
+| No endpoint slow, first 5 seconds: 95% are faster than | 78 ms (76 to 406) |
+| No endpoint slow, first 5 seconds: 99% are faster than | 92 ms (87 to 465) |
+| 26 endpoints slow: half are faster than | 2324 ms (2323 to 2337) |
+| 26 endpoints slow: 95% are faster than | 4364 ms (4308 to 4422) |
+| 26 endpoints slow: 99% are faster than | 4779 ms (4689 to 4807) |
+| 26 endpoints slow: slowest delivery | 6249 ms (6228 to 6286) |
+| 26 endpoints slow, first 5 seconds: half are faster than | 1351 ms (1327 to 1379) |
+| 26 endpoints slow, first 5 seconds: 95% are faster than | 2652 ms (2643 to 2661) |
+| 26 endpoints slow, first 5 seconds: 99% are faster than | 2689 ms (2687 to 2700) |
+| 100 endpoints slow: half are faster than | 40707 ms (40669 to 40956) |
+| 100 endpoints slow: 95% are faster than | 71614 ms (71135 to 71960) |
+| 100 endpoints slow: 99% are faster than | 72493 ms (72005 to 72840) |
+| 100 endpoints slow: slowest delivery | 72776 ms (72207 to 73044) |
+| 100 endpoints slow, first 5 seconds: half are faster than | 13127 ms (13117 to 13251) |
+| 100 endpoints slow, first 5 seconds: 95% are faster than | 17462 ms (17454 to 17519) |
+| 100 endpoints slow, first 5 seconds: 99% are faster than | 17501 ms (17484 to 17648) |
+| Burst to 100 slow endpoints: half are faster than | 11047 ms (10914 to 11321) |
+| Burst to 100 slow endpoints: 95% are faster than | 23665 ms (22095 to 23763) |
+| Burst to 100 slow endpoints: 99% are faster than | 24777 ms (23236 to 24839) |
+| Burst to 100 slow endpoints: slowest delivery | 25023 ms (23444 to 25065) |
+| Burst to 100 slow endpoints, first 5 seconds: half are faster than | 22727 ms (21311 to 22840) |
+| Burst to 100 slow endpoints, first 5 seconds: 95% are faster than | 24827 ms (23265 to 24873) |
+| Burst to 100 slow endpoints, first 5 seconds: 99% are faster than | 24993 ms (23416 to 25021) |
+
+2027-01-02 00:45 UTC, commit 08cdaed. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running.
+
 ## Autoscaling speed
 
 80,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each. Each number is the median of 3 rounds, with the lowest and highest in brackets.

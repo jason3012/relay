@@ -6,17 +6,14 @@ Approved by `master-reviewer` on 2027-01-01, with changes that are included here
 
 ## The problem, measured on `main`
 
-Trial of the new `relaydemo run slow` scenario: two rounds per row, one worker, healthy deliveries only. Each cell is the range of the two rounds. The published numbers will use five rounds.
+`relaydemo run slow` at commit `08cdaed`, whose product code is that of `main`: one worker, healthy deliveries only. Each number is the median of five rounds, with the lowest and highest in brackets. No delivery was lost, slow ones included.
 
-| Slow endpoints | Half are faster than | 95% are faster than | 99% are faster than |
-|---|---|---|---|
-| None | 51 to 60 ms | 96 to 109 ms | 117 to 138 ms |
-| 26 | 2,323 to 2,338 ms | 4,268 to 4,412 ms | 4,671 to 4,791 ms |
-| 100 | 40,636 to 40,702 ms | 71,358 to 71,393 ms | 72,217 to 72,364 ms |
-
-For events sent in the first 5 seconds, 99% were faster than 2,706 to 2,734 ms with 26 slow endpoints, and 17,520 to 17,536 ms with 100.
-
-An earlier trial is not used. Requests left over from the round before held slots, so one round with no slow endpoint had a median of 12.7 seconds. Each round now starts with fresh workers.
+| Case | Half are faster than | 95% are faster than | 99%, first 5 seconds only | Slowest |
+|---|---|---|---|---|
+| None slow | 51 ms (49 to 56) | 77 ms (74 to 317) | 92 ms (87 to 465) | 692 ms (129 to 5,054) |
+| 26 slow | 2,324 ms (2,323 to 2,337) | 4,364 ms (4,308 to 4,422) | 2,689 ms (2,687 to 2,700) | 6,249 ms (6,228 to 6,286) |
+| 100 slow | 40,707 ms (40,669 to 40,956) | 71,614 ms (71,135 to 71,960) | 17,501 ms (17,484 to 17,648) | 72,776 ms (72,207 to 73,044) |
+| Burst to 100 slow | 11,047 ms (10,914 to 11,321) | 23,665 ms (22,095 to 23,763) | 24,993 ms (23,416 to 25,021) | 25,023 ms (23,444 to 25,065) |
 
 One endpoint may hold 10 requests, and a worker has 200 slots. Twenty endpoints that take seconds to answer can fill a worker. They are never paused, because they succeed.
 
