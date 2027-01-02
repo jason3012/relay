@@ -30,3 +30,11 @@
 - The README doesn't warn people with their own Postgres, because nobody has seen the fault without emptied tables.
 - Slow endpoints will share one cap, set in `QueueDue`. Reserved worker slots would waste pickup time, and separate queues would complicate crash recovery.
 - A limit on endpoints per customer is a separate change, due before the portal.
+
+## [2027-01-01] decision | Plan for many slow endpoints approved with changes (#14)
+
+- The worker notices slowness, not the scheduler. After a crash, the scheduler would take a dead worker's requests for slow ones and mark up to 200 healthy endpoints.
+- Each worker gets a second set of slots from the start. No cap can act on requests that already run.
+- The slow endpoint served longest ago goes next. The oldest delivery first would put a healthy endpoint with one hiccup behind hours of backlog.
+- The measurement gained a sudden burst, the slowest delivery, and a wait for every slow delivery. Old workers are now gone before the next round starts.
+- The plan is in `docs/plans/0014-slow-endpoints.md`.
