@@ -116,3 +116,85 @@ func TestALeftoverSuccessDoesNotCutAWaitShort(t *testing.T) {
 		t.Errorf("got %+v, want it to resume gradually after the hold", after)
 	}
 }
+
+func quick(outcome Outcome) Report { return Report{Outcome: outcome, Took: SlowAfter - 1, At: start} }
+
+func slow(outcome Outcome) Report { return Report{Outcome: outcome, Took: SlowAfter, At: start} }
+
+func TestOneSlowAnswerMakesAnEndpointSlowUntilTenQuickOnes(t *testing.T) {
+	for _, outcome := range []Outcome{Succeeded, Failed, RetryLater} {
+		if s := policy.After(State{}, quick(outcome)); s.QuickNeeded != 0 {
+			t.Errorf("outcome %d: an answer just under a second made it slow", outcome)
+		}
+		s := policy.After(State{}, slow(outcome))
+		for i := range 9 {
+			if s.QuickNeeded == 0 {
+				t.Fatalf("outcome %d: quick again after %d quick answers", outcome, i)
+			}
+			s = policy.After(s, quick(outcome))
+		}
+		// A slow answer now starts the count again.
+		s = policy.After(s, slow(outcome))
+		for range 9 {
+			s = policy.After(s, quick(outcome))
+		}
+		if s.QuickNeeded == 0 {
+			t.Errorf("outcome %d: a slow answer did not restart the count", outcome)
+		}
+		if s = policy.After(s, quick(outcome)); s.QuickNeeded != 0 {
+			t.Errorf("outcome %d: still slow after 10 quick answers in a row", outcome)
+		}
+	}
+}
+
+func TestStaysSlowWhileAnotherRequestRunsLong(t *testing.T) {
+	r := quick(Succeeded)
+	r.OthersSlow = true
+	s := State{QuickNeeded: 10}
+	for range 20 {
+		s = policy.After(s, r)
+	}
+	if s.QuickNeeded == 0 {
+		t.Fatal("recovered while another request had run for over a second")
+	}
+	if s = policy.After(s, quick(Succeeded)); s.QuickNeeded != 0 {
+		t.Errorf("got %+v, want it to recover once the long request is gone", s)
+	}
+}
+
+func TestRecoveringFromSlowResumesGradually(t *testing.T) {
+	for _, c := range []struct{ limit, before, want int }{
+		{5, 0, 2}, // no allowance means the full limit
+		{5, 3, 2},
+		{5, 1, 2}, // a success raises 1 to 2, as always
+		{2, 0, 0}, // the endpoint's own limit is no higher
+		{1, 0, 0},
+	} {
+		p := Policy{Limit: c.limit, Shorten: policy.Shorten}
+		got := p.After(State{QuickNeeded: 1, Allowance: c.before}, quick(Succeeded))
+		if got != (State{Allowance: c.want}) {
+			t.Errorf("limit %d, allowance %d: got %+v, want an allowance of %d", c.limit, c.before, got, c.want)
+		}
+	}
+	if got := policy.After(State{QuickNeeded: 1, Allowance: 1}, quick(Failed)); got.Allowance != 1 {
+		t.Errorf("recovering raised the allowance from 1 to %d", got.Allowance)
+	}
+}
+
+func TestSlownessSurvivesPausesAndHolds(t *testing.T) {
+	later, past := start.Add(time.Hour), start.Add(-time.Hour)
+	for name, s := range map[string]State{
+		"running":         {},
+		"paused":          {Pauses: 1, ResumeAt: &later},
+		"on hold":         {Allowance: 1, ResumeAt: &later},
+		"ready to resume": {Pauses: 1, ResumeAt: &past},
+		"resuming":        {Allowance: 3},
+	} {
+		s.QuickNeeded = 10
+		r := quick(Succeeded)
+		r.Test = name == "ready to resume"
+		if got := policy.After(s, r).QuickNeeded; got != 9 {
+			t.Errorf("%s: owes %d quick answers after one of 10, want 9", name, got)
+		}
+	}
+}

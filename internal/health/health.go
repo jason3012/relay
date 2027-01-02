@@ -1,5 +1,5 @@
-// Package health decides when an endpoint is slowed down, paused, tested and
-// disabled. It is plain calculation, with no database or clock of its own.
+// Package health decides when an endpoint counts as slow, is slowed down,
+// paused, tested and disabled. It is plain calculation, with no database or clock of its own.
 package health
 
 import "time"
@@ -13,6 +13,13 @@ const (
 	// only once or twice in five days.
 	disableAfter        = 5 * 24 * time.Hour
 	disableUnsuccessful = 10
+)
+
+// An endpoint is slow once a request has taken SlowAfter, until it has given
+// QuickToRecover quicker answers in a row.
+const (
+	SlowAfter      = time.Second
+	QuickToRecover = 10
 )
 
 type Outcome int
@@ -39,7 +46,10 @@ type State struct {
 	// Allowance limits requests at once while the endpoint resumes. Zero means
 	// only the normal limit applies.
 	Allowance int
-	Disabled  bool
+	// QuickNeeded is how many quick answers a slow endpoint still owes before
+	// it counts as quick again. Zero is a quick endpoint.
+	QuickNeeded int
+	Disabled    bool
 }
 
 // Report is what one attempt showed.
@@ -48,7 +58,12 @@ type Report struct {
 	// Wait is how long to hold off after RetryLater.
 	Wait time.Duration
 	Test bool
-	At   time.Time
+	// Took is how long the request ran.
+	Took time.Duration
+	// OthersSlow means another request to the endpoint has already run for
+	// SlowAfter.
+	OthersSlow bool
+	At         time.Time
 }
 
 type Policy struct {
@@ -63,6 +78,30 @@ func (p Policy) After(s State, r Report) State {
 	if s.Disabled {
 		return s
 	}
+	next := p.afterOutcome(s, r)
+	next.QuickNeeded = s.QuickNeeded
+	return p.afterTime(next, r)
+}
+
+// afterTime looks only at how long the answer took. An endpoint that fails
+// quickly is not slow, and pausing handles it.
+func (p Policy) afterTime(s State, r Report) State {
+	if r.Took >= SlowAfter {
+		s.QuickNeeded = QuickToRecover
+		return s
+	}
+	if s.QuickNeeded == 0 || s.QuickNeeded == 1 && r.OthersSlow {
+		return s
+	}
+	s.QuickNeeded--
+	// Many endpoints may recover together, so each resumes gradually.
+	if s.QuickNeeded == 0 && p.Limit > 2 && (s.Allowance == 0 || s.Allowance > 2) {
+		s.Allowance = 2
+	}
+	return s
+}
+
+func (p Policy) afterOutcome(s State, r Report) State {
 	if r.Outcome == Succeeded {
 		return p.afterSuccess(s, r)
 	}
