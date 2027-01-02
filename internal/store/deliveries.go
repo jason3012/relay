@@ -59,6 +59,8 @@ type Result struct {
 	Error      string
 	// Wait is how long the endpoint asked for with RetryLater.
 	Wait time.Duration
+	// Took is how long the request ran.
+	Took time.Duration
 }
 
 // QueueDue marks due deliveries as queued and returns their IDs. It never lets
@@ -227,6 +229,14 @@ func (s *Store) Claim(ctx context.Context, ids []int64, lease time.Duration) ([]
 	return claims, err
 }
 
+// MarkSlow records that a request to the endpoint has run for health.SlowAfter,
+// without waiting for it to end.
+func (s *Store) MarkSlow(ctx context.Context, endpointID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE endpoints SET quick_needed = $2 WHERE id = $1 AND quick_needed < $2`, endpointID, health.QuickToRecover)
+	return err
+}
+
 // Finish records an attempt's result and decides what happens to its delivery
 // and endpoint. recorded is false, and nothing changes, if the attempt was
 // already given up on.
@@ -236,8 +246,8 @@ func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) (rec
 		// The worker stopped. That says nothing about the endpoint.
 		return finish(ctx, s.pool, c, r, next, false)
 	}
-	if r.Outcome == Succeeded {
-		// Most attempts succeed on a healthy endpoint, whose row then needs no
+	if r.Outcome == Succeeded && r.Took < health.SlowAfter {
+		// Most attempts succeed quickly on a healthy endpoint, whose row then needs no
 		// change. Skipping its lock keeps busy endpoints fast.
 		if done, err := finish(ctx, s.pool, c, r, next, true); done || err != nil {
 			return done, err
@@ -248,13 +258,16 @@ func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) (rec
 		// deadlocks. NO KEY keeps it from blocking intake, whose new deliveries
 		// refer to the endpoint.
 		var h health.State
-		report := health.Report{Wait: r.Wait, Test: c.Test}
+		report := health.Report{Wait: r.Wait, Test: c.Test, Took: r.Took}
 		err := tx.QueryRow(ctx, `
 			SELECT failures_in_a_row, unsuccessful, first_failure_at, pauses, resume_at, allowance,
-				disabled_at IS NOT NULL, clock_timestamp()
-			FROM endpoints WHERE id = $1 FOR NO KEY UPDATE`, c.EndpointID).
+				quick_needed, disabled_at IS NOT NULL, clock_timestamp(),
+				EXISTS (SELECT FROM deliveries d JOIN attempts a ON a.id = d.attempt_id
+					WHERE d.endpoint_id = $1 AND d.state = 'sending' AND d.id <> $2
+					AND a.started_at <= clock_timestamp() - $3::interval)
+			FROM endpoints WHERE id = $1 FOR NO KEY UPDATE`, c.EndpointID, c.DeliveryID, health.SlowAfter).
 			Scan(&h.FailuresInARow, &h.Unsuccessful, &h.FirstFailureAt, &h.Pauses, &h.ResumeAt, &h.Allowance,
-				&h.Disabled, &report.At)
+				&h.QuickNeeded, &h.Disabled, &report.At, &report.OthersSlow)
 		if err != nil {
 			return err
 		}
@@ -275,11 +288,11 @@ func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) (rec
 		h = rules.Health.After(h, report)
 		_, err = tx.Exec(ctx, `
 			UPDATE endpoints SET failures_in_a_row = $2, unsuccessful = $3, first_failure_at = $4, pauses = $5,
-				resume_at = $6, allowance = $7,
+				resume_at = $6, allowance = $7, quick_needed = $9, slow_turn_at = now(),
 				disabled_at = CASE WHEN $8 THEN now() END,
 				disabled_reason = CASE WHEN $8 THEN 'no successful delivery for 5 days' END
 			WHERE id = $1`, c.EndpointID, h.FailuresInARow, h.Unsuccessful, h.FirstFailureAt, h.Pauses,
-			h.ResumeAt, h.Allowance, h.Disabled)
+			h.ResumeAt, h.Allowance, h.Disabled, h.QuickNeeded)
 		return err
 	})
 	return recorded && err == nil, err
@@ -361,7 +374,7 @@ func finish(ctx context.Context, q querier, c Claim, r Result, next transition, 
 				failed_at = CASE WHEN $6 = 'failed' THEN now() END, attempts_used = attempts_used - $9
 			WHERE id = $1 AND attempt_id = $2
 				AND EXISTS (SELECT FROM attempts WHERE id = $2 AND started_at = $11) AND (NOT $10 OR EXISTS (
-				SELECT FROM endpoints WHERE id = endpoint_id AND unsuccessful = 0 AND pauses = 0 AND allowance = 0
+				SELECT FROM endpoints WHERE id = endpoint_id AND unsuccessful = 0 AND pauses = 0 AND allowance = 0 AND quick_needed = 0
 			))
 			RETURNING id
 		), attempt AS (
