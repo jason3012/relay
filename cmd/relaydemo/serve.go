@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +54,8 @@ type Send struct {
 	Senders int `json:"senders"`
 	First   int `json:"first"`
 	End     int `json:"end"`
+	// Padding is how many bytes to add to each event.
+	Padding int `json:"padding"`
 }
 
 // Stats comes from what the endpoints saw, not from Relay's own records.
@@ -204,7 +207,7 @@ func (d *demo) send(_ context.Context, s Send) error {
 		senders.Go(func() {
 			for i := range numbers {
 				customer := s.First + i%(s.End-s.First)
-				d.sendOne(customer, fmt.Sprintf("%x-%d", run, i), i)
+				d.sendOne(customer, fmt.Sprintf("%x-%d", run, i), i, s.Padding)
 			}
 		})
 	}
@@ -219,8 +222,9 @@ func (d *demo) send(_ context.Context, s Send) error {
 
 // sendOne does what an application should do: repeat the same key until Relay
 // confirms it.
-func (d *demo) sendOne(customer int, key string, number int) {
-	event := map[string]any{"key": key, "type": "invoice.paid", "data": map[string]int{"invoice": number, "amount": 1999}}
+func (d *demo) sendOne(customer int, key string, number, padding int) {
+	event := map[string]any{"key": key, "type": "invoice.paid", "data": map[string]any{
+		"invoice": number, "amount": 1999, "padding": strings.Repeat("x", padding)}}
 	for {
 		var accepted struct{ ID string }
 		err := d.call(context.Background(), "POST", "/v1/customers/"+d.customer(customer)+"/events", event, &accepted)

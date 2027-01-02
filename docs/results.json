@@ -440,6 +440,31 @@
       }
     }
   },
+  "memory": {
+    "ran": "2027-01-02T19:57:43Z",
+    "commit": "08732ce with uncommitted changes",
+    "setup": "500 endpoints that Relay has never seen take 5 seconds to answer. Each gets one event of 250 KB, close to the largest allowed, all at once. 1 worker, started just before. Each number is the median of 3 rounds, with the lowest and highest in brackets. The memory is the most that Linux counted for the worker, which is what its limit applies to.",
+    "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running",
+    "events": [
+      "0 s: every endpoint takes 5 seconds",
+      "21 s: every delivery is accounted for",
+      "0 s: every endpoint takes 5 seconds",
+      "21 s: every delivery is accounted for",
+      "0 s: every endpoint takes 5 seconds",
+      "21 s: every delivery is accounted for"
+    ],
+    "rows": [
+      [
+        "Requests open at once, of at most 400",
+        "400 (400 to 400)"
+      ],
+      [
+        "Most memory used, of 512 MiB",
+        "298 MiB (287 to 298)"
+      ]
+    ],
+    "stats": {}
+  },
   "slow": {
     "ran": "2027-01-02T01:29:47Z",
     "commit": "a342c71",

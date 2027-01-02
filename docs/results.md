@@ -120,6 +120,17 @@ For 30 seconds, 60 events a second for 40 healthy customers and 150 a second for
 
 2027-01-02 01:29 UTC, commit a342c71. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running.
 
+## Memory of a worker with every slot in use
+
+500 endpoints that Relay has never seen take 5 seconds to answer. Each gets one event of 250 KB, close to the largest allowed, all at once. 1 worker, started just before. Each number is the median of 3 rounds, with the lowest and highest in brackets. The memory is the most that Linux counted for the worker, which is what its limit applies to.
+
+| | |
+|---|---|
+| Requests open at once, of at most 400 | 400 (400 to 400) |
+| Most memory used, of 512 MiB | 298 MiB (287 to 298) |
+
+2027-01-02 19:57 UTC, commit 08732ce with uncommitted changes. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running.
+
 ## Autoscaling speed
 
 80,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. Endpoints answer within 500 ms. 1 to 8 workers, aiming for 50 queued messages each. Each number is the median of 3 rounds, with the lowest and highest in brackets.

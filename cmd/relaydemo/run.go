@@ -51,6 +51,7 @@ var scenarios = []scenario{
 	{"latency", "Delivery latency", (*runner).latency},
 	{"isolation", "Effect of broken endpoints on healthy ones", (*runner).isolation},
 	{"slow", "Effect of many slow endpoints on healthy ones", (*runner).slowEndpoints},
+	{"memory", "Memory of a worker with every slot in use", (*runner).memory},
 	{"autoscaling", "Autoscaling speed", (*runner).autoscaling},
 }
 
@@ -495,6 +496,56 @@ func (r *runner) slowEndpoints() error {
 		r.row(c.name+": slowest delivery", "%s", spread(slowest, "%.0f", " ms"))
 		r.latencyRows(c.name+", "+first5+": ", early[c.name]...)
 	}
+	return nil
+}
+
+func (r *runner) memory() error {
+	const customers, rounds = 250, 3
+	r.result.Setup = "500 endpoints that Relay has never seen take 5 seconds to answer. Each gets one event of 250 KB, close to the largest allowed, all at once. " +
+		"1 worker, started just before. Each number is the median of 3 rounds, with the lowest and highest in brackets. " +
+		"The memory is the most that Linux counted for the worker, which is what its limit applies to."
+	var open, peak []float64
+	for range rounds {
+		if err := r.configure(customers, 20, "worker.minReplicas=1", "worker.maxReplicas=1"); err != nil {
+			return err
+		}
+		if err := r.mode(0, customers, late, "every endpoint takes 5 seconds"); err != nil {
+			return err
+		}
+		if err := r.post("send", Send{Events: customers, Senders: 50, End: customers, Padding: 250_000}); err != nil {
+			return err
+		}
+		pod := output("kubectl", "get", "pod", "-l", "app.kubernetes.io/component=worker", "-o", "jsonpath={.items[0].metadata.name} {.items[0].metadata.uid}")
+		name, uid, _ := strings.Cut(pod, " ")
+		most := 0.0
+		for began := time.Now(); time.Since(began) < 20*time.Second; time.Sleep(200 * time.Millisecond) {
+			sending := 0.0
+			for line := range strings.Lines(output("kubectl", "get", "--raw", "/api/v1/namespaces/default/pods/"+name+":9090/proxy/metrics")) {
+				if strings.HasPrefix(line, "relay_worker_sending{") {
+					var n float64
+					fmt.Sscan(line[strings.LastIndex(line, " ")+1:], &n)
+					sending += n
+				}
+			}
+			most = max(most, sending)
+		}
+		if _, err := r.settleCleanly(2*time.Minute, ""); err != nil {
+			return err
+		}
+		if restarts := output("kubectl", "get", "pod", name, "-o", "jsonpath={.status.containerStatuses[0].restartCount}"); restarts != "0" {
+			return fmt.Errorf("the worker restarted %q times", restarts)
+		}
+		// The worker's image has no shell, so the node reads its memory.
+		var bytes float64
+		text := output("docker", "exec", "relay-control-plane", "sh", "-c",
+			"cat $(find /sys/fs/cgroup -type d -name '*pod"+strings.ReplaceAll(uid, "-", "_")+".slice')/memory.peak")
+		if _, err := fmt.Sscan(text, &bytes); err != nil {
+			return fmt.Errorf("read the worker's memory: %w", err)
+		}
+		open, peak = append(open, most), append(peak, bytes/(1<<20))
+	}
+	r.row("Requests open at once, of at most 400", "%s", spread(open, "%.0f", ""))
+	r.row("Most memory used, of 512 MiB", "%s", spread(peak, "%.0f", " MiB"))
 	return nil
 }
 
