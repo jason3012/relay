@@ -441,68 +441,68 @@
     }
   },
   "slow": {
-    "ran": "2027-01-02T00:45:05Z",
-    "commit": "08cdaed",
+    "ran": "2027-01-02T01:29:47Z",
+    "commit": "a342c71",
     "setup": "For 30 seconds, 60 events a second for 40 healthy customers and 150 a second for 50 others, with 2 endpoints each. All answer within 20 ms, or some of the others take 5 seconds, and get more than they can take. In the burst, the others get 500 events at once instead, which is 10 deliveries for each endpoint. Only the 40 healthy customers are measured. 1 worker. Each number is the median of 5 rounds, with the lowest and highest in brackets. The rows for the first 5 seconds show what happens while Relay finds out who is slow. The rounds with no endpoint slow do the most work, because all their deliveries finish.",
     "computer": "Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running",
     "events": [
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
       "0 s: 26 endpoints slow",
-      "35 s: every delivery is accounted for",
-      "35 s: every delivery is accounted for",
-      "0 s: 100 endpoints slow",
-      "102 s: every delivery is accounted for",
-      "102 s: every delivery is accounted for",
-      "0 s: Burst to 100 slow endpoints",
       "31 s: every delivery is accounted for",
       "31 s: every delivery is accounted for",
-      "30 s: every delivery is accounted for",
-      "30 s: every delivery is accounted for",
-      "0 s: 26 endpoints slow",
-      "34 s: every delivery is accounted for",
-      "34 s: every delivery is accounted for",
       "0 s: 100 endpoints slow",
-      "102 s: every delivery is accounted for",
-      "102 s: every delivery is accounted for",
+      "31 s: every delivery is accounted for",
+      "31 s: every delivery is accounted for",
       "0 s: Burst to 100 slow endpoints",
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
       "0 s: 26 endpoints slow",
-      "34 s: every delivery is accounted for",
-      "34 s: every delivery is accounted for",
-      "0 s: 100 endpoints slow",
-      "102 s: every delivery is accounted for",
-      "102 s: every delivery is accounted for",
-      "0 s: Burst to 100 slow endpoints",
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
-      "31 s: every delivery is accounted for",
-      "31 s: every delivery is accounted for",
-      "0 s: 26 endpoints slow",
-      "34 s: every delivery is accounted for",
-      "34 s: every delivery is accounted for",
       "0 s: 100 endpoints slow",
-      "102 s: every delivery is accounted for",
-      "102 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
       "0 s: Burst to 100 slow endpoints",
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
       "0 s: 26 endpoints slow",
-      "34 s: every delivery is accounted for",
-      "34 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
       "0 s: 100 endpoints slow",
-      "102 s: every delivery is accounted for",
-      "102 s: every delivery is accounted for",
-      "227 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "0 s: Burst to 100 slow endpoints",
+      "31 s: every delivery is accounted for",
+      "31 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "0 s: 26 endpoints slow",
+      "30 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "0 s: 100 endpoints slow",
+      "30 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
       "0 s: Burst to 100 slow endpoints",
       "30 s: every delivery is accounted for",
       "30 s: every delivery is accounted for",
-      "30 s: every delivery is accounted for"
+      "30 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "0 s: 26 endpoints slow",
+      "30 s: every delivery is accounted for",
+      "30 s: every delivery is accounted for",
+      "0 s: 100 endpoints slow",
+      "31 s: every delivery is accounted for",
+      "31 s: every delivery is accounted for",
+      "454 s: every delivery is accounted for",
+      "0 s: Burst to 100 slow endpoints",
+      "31 s: every delivery is accounted for",
+      "31 s: every delivery is accounted for",
+      "47 s: every delivery is accounted for"
     ],
     "rows": [
       [
@@ -514,116 +514,120 @@
         "0 of 4600"
       ],
       [
+        "No endpoint slow: endpoints taken for slow by mistake, of 180",
+        "0 (0 to 0)"
+      ],
+      [
         "No endpoint slow: half are faster than",
-        "51 ms (49 to 56)"
+        "52 ms (47 to 56)"
       ],
       [
         "No endpoint slow: 95% are faster than",
-        "77 ms (74 to 317)"
+        "94 ms (88 to 102)"
       ],
       [
         "No endpoint slow: 99% are faster than",
-        "107 ms (85 to 439)"
+        "108 ms (102 to 117)"
       ],
       [
         "No endpoint slow: slowest delivery",
-        "692 ms (129 to 5054)"
+        "141 ms (115 to 244)"
       ],
       [
         "No endpoint slow, first 5 seconds: half are faster than",
-        "52 ms (51 to 72)"
+        "52 ms (49 to 60)"
       ],
       [
         "No endpoint slow, first 5 seconds: 95% are faster than",
-        "78 ms (76 to 406)"
+        "96 ms (91 to 104)"
       ],
       [
         "No endpoint slow, first 5 seconds: 99% are faster than",
-        "92 ms (87 to 465)"
+        "108 ms (101 to 124)"
       ],
       [
         "26 endpoints slow: half are faster than",
-        "2324 ms (2323 to 2337)"
+        "51 ms (46 to 54)"
       ],
       [
         "26 endpoints slow: 95% are faster than",
-        "4364 ms (4308 to 4422)"
+        "95 ms (91 to 100)"
       ],
       [
         "26 endpoints slow: 99% are faster than",
-        "4779 ms (4689 to 4807)"
+        "110 ms (106 to 128)"
       ],
       [
         "26 endpoints slow: slowest delivery",
-        "6249 ms (6228 to 6286)"
+        "155 ms (135 to 243)"
       ],
       [
         "26 endpoints slow, first 5 seconds: half are faster than",
-        "1351 ms (1327 to 1379)"
+        "51 ms (46 to 55)"
       ],
       [
         "26 endpoints slow, first 5 seconds: 95% are faster than",
-        "2652 ms (2643 to 2661)"
+        "93 ms (90 to 98)"
       ],
       [
         "26 endpoints slow, first 5 seconds: 99% are faster than",
-        "2689 ms (2687 to 2700)"
+        "105 ms (102 to 112)"
       ],
       [
         "100 endpoints slow: half are faster than",
-        "40707 ms (40669 to 40956)"
+        "47 ms (45 to 58)"
       ],
       [
         "100 endpoints slow: 95% are faster than",
-        "71614 ms (71135 to 71960)"
+        "96 ms (87 to 525)"
       ],
       [
         "100 endpoints slow: 99% are faster than",
-        "72493 ms (72005 to 72840)"
+        "380 ms (330 to 940)"
       ],
       [
         "100 endpoints slow: slowest delivery",
-        "72776 ms (72207 to 73044)"
+        "491 ms (454 to 1295)"
       ],
       [
         "100 endpoints slow, first 5 seconds: half are faster than",
-        "13127 ms (13117 to 13251)"
+        "52 ms (50 to 60)"
       ],
       [
         "100 endpoints slow, first 5 seconds: 95% are faster than",
-        "17462 ms (17454 to 17519)"
+        "368 ms (359 to 436)"
       ],
       [
         "100 endpoints slow, first 5 seconds: 99% are faster than",
-        "17501 ms (17484 to 17648)"
+        "455 ms (421 to 479)"
       ],
       [
         "Burst to 100 slow endpoints: half are faster than",
-        "11047 ms (10914 to 11321)"
+        "51 ms (45 to 53)"
       ],
       [
         "Burst to 100 slow endpoints: 95% are faster than",
-        "23665 ms (22095 to 23763)"
+        "153 ms (113 to 243)"
       ],
       [
         "Burst to 100 slow endpoints: 99% are faster than",
-        "24777 ms (23236 to 24839)"
+        "1210 ms (1123 to 1301)"
       ],
       [
         "Burst to 100 slow endpoints: slowest delivery",
-        "25023 ms (23444 to 25065)"
+        "1398 ms (1352 to 1473)"
       ],
       [
         "Burst to 100 slow endpoints, first 5 seconds: half are faster than",
-        "22727 ms (21311 to 22840)"
+        "67 ms (61 to 72)"
       ],
       [
         "Burst to 100 slow endpoints, first 5 seconds: 95% are faster than",
-        "24827 ms (23265 to 24873)"
+        "1240 ms (1177 to 1321)"
       ],
       [
         "Burst to 100 slow endpoints, first 5 seconds: 99% are faster than",
-        "24993 ms (23416 to 25021)"
+        "1360 ms (1293 to 1451)"
       ]
     ],
     "stats": {
@@ -639,12 +643,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 72945.219,
-          "p50": 40773.487,
-          "p95": 71646.15,
-          "p99": 72733.677
+          "max": 510.095,
+          "p50": 45.483,
+          "p95": 90.126,
+          "p99": 429.102
         },
-        "per_second": 0
+        "per_second": 121
       },
       "100 endpoints slow, round 1, first 5 seconds": {
         "sending": false,
@@ -658,12 +662,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 17596.505,
-          "p50": 13133.207,
-          "p95": 17469.392,
-          "p99": 17571.18
+          "max": 510.095,
+          "p50": 54.481,
+          "p95": 435.763,
+          "p99": 478.508
         },
-        "per_second": 0
+        "per_second": 121
       },
       "100 endpoints slow, round 2": {
         "sending": false,
@@ -677,12 +681,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 72717.381,
-          "p50": 40707.17,
-          "p95": 71614.085,
-          "p99": 72493.256
+          "max": 491.48,
+          "p50": 50.991,
+          "p95": 96.815,
+          "p99": 346.965
         },
-        "per_second": 0
+        "per_second": 120
       },
       "100 endpoints slow, round 2, first 5 seconds": {
         "sending": false,
@@ -696,12 +700,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 17530.382,
-          "p50": 13126.997,
-          "p95": 17454.27,
-          "p99": 17501.051
+          "max": 491.48,
+          "p50": 60.333,
+          "p95": 367.666,
+          "p99": 454.971
         },
-        "per_second": 0
+        "per_second": 120
       },
       "100 endpoints slow, round 3": {
         "sending": false,
@@ -715,12 +719,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 72207.157,
-          "p50": 40669.051,
-          "p95": 71134.608,
-          "p99": 72005.189
+          "max": 453.923,
+          "p50": 47.242,
+          "p95": 96.397,
+          "p99": 330.195
         },
-        "per_second": 0
+        "per_second": 120
       },
       "100 endpoints slow, round 3, first 5 seconds": {
         "sending": false,
@@ -734,12 +738,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 17512.658,
-          "p50": 13122.302,
-          "p95": 17462.117,
-          "p99": 17484.172
+          "max": 453.923,
+          "p50": 52.06,
+          "p95": 358.634,
+          "p99": 421.271
         },
-        "per_second": 0
+        "per_second": 120
       },
       "100 endpoints slow, round 4": {
         "sending": false,
@@ -753,12 +757,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 73044.146,
-          "p50": 40956.408,
-          "p95": 71959.593,
-          "p99": 72840.375
+          "max": 473.419,
+          "p50": 44.944,
+          "p95": 86.902,
+          "p99": 380.387
         },
-        "per_second": 0
+        "per_second": 120
       },
       "100 endpoints slow, round 4, first 5 seconds": {
         "sending": false,
@@ -772,12 +776,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 17664.66,
-          "p50": 13251.108,
-          "p95": 17518.755,
-          "p99": 17648.268
+          "max": 473.419,
+          "p50": 51.738,
+          "p95": 394.819,
+          "p99": 467.492
         },
-        "per_second": 0
+        "per_second": 120
       },
       "100 endpoints slow, round 5": {
         "sending": false,
@@ -791,12 +795,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 72775.914,
-          "p50": 40690.343,
-          "p95": 71595.303,
-          "p99": 72467.299
+          "max": 1295.464,
+          "p50": 58.206,
+          "p95": 525.415,
+          "p99": 940.486
         },
-        "per_second": 0
+        "per_second": 120
       },
       "100 endpoints slow, round 5, first 5 seconds": {
         "sending": false,
@@ -810,12 +814,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 17506.555,
-          "p50": 13116.838,
-          "p95": 17456.544,
-          "p99": 17485.267
+          "max": 471.67,
+          "p50": 50.014,
+          "p95": 364.485,
+          "p99": 445.35
         },
-        "per_second": 0
+        "per_second": 120
       },
       "100 endpoints slow, round 5, slow endpoints included": {
         "sending": false,
@@ -829,12 +833,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 196766.158,
-          "p50": 68179.763,
-          "p95": 183658.073,
-          "p99": 196538.862
+          "max": 423673.848,
+          "p50": 124791.234,
+          "p95": 390913.019,
+          "p99": 414588.851
         },
-        "per_second": 0
+        "per_second": 1
       },
       "26 endpoints slow, round 1": {
         "sending": false,
@@ -848,12 +852,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6279.903,
-          "p50": 2336.516,
-          "p95": 4307.743,
-          "p99": 4688.602
+          "max": 214.76,
+          "p50": 48.499,
+          "p95": 91.872,
+          "p99": 128.011
         },
-        "per_second": 126
+        "per_second": 347
       },
       "26 endpoints slow, round 1, first 5 seconds": {
         "sending": false,
@@ -867,12 +871,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6279.903,
-          "p50": 1378.634,
-          "p95": 2651.685,
-          "p99": 2699.897
+          "max": 121.174,
+          "p50": 50.659,
+          "p95": 90.21,
+          "p99": 101.785
         },
-        "per_second": 126
+        "per_second": 347
       },
       "26 endpoints slow, round 2": {
         "sending": false,
@@ -886,12 +890,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6228.178,
-          "p50": 2323.69,
-          "p95": 4387.889,
-          "p99": 4725.946
+          "max": 243.358,
+          "p50": 46.132,
+          "p95": 91.462,
+          "p99": 117.885
         },
-        "per_second": 115
+        "per_second": 343
       },
       "26 endpoints slow, round 2, first 5 seconds": {
         "sending": false,
@@ -905,12 +909,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6228.178,
-          "p50": 1326.563,
-          "p95": 2661.389,
-          "p99": 2698.787
+          "max": 122.169,
+          "p50": 45.708,
+          "p95": 90.228,
+          "p99": 104.748
         },
-        "per_second": 115
+        "per_second": 343
       },
       "26 endpoints slow, round 3": {
         "sending": false,
@@ -924,12 +928,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6249.09,
-          "p50": 2331.287,
-          "p95": 4341.784,
-          "p99": 4799.897
+          "max": 144.666,
+          "p50": 53.749,
+          "p95": 98.561,
+          "p99": 110.053
         },
-        "per_second": 112
+        "per_second": 344
       },
       "26 endpoints slow, round 3, first 5 seconds": {
         "sending": false,
@@ -943,12 +947,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6249.09,
-          "p50": 1352.393,
-          "p95": 2643.122,
-          "p99": 2688.106
+          "max": 144.666,
+          "p50": 54.573,
+          "p95": 97.214,
+          "p99": 112.138
         },
-        "per_second": 112
+        "per_second": 344
       },
       "26 endpoints slow, round 4": {
         "sending": false,
@@ -962,12 +966,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6230.598,
-          "p50": 2323.348,
-          "p95": 4363.89,
-          "p99": 4806.865
+          "max": 154.715,
+          "p50": 50.987,
+          "p95": 94.561,
+          "p99": 105.77
         },
-        "per_second": 222
+        "per_second": 346
       },
       "26 endpoints slow, round 4, first 5 seconds": {
         "sending": false,
@@ -981,12 +985,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6230.598,
-          "p50": 1336.288,
-          "p95": 2652.705,
-          "p99": 2689.469
+          "max": 134.759,
+          "p50": 50.761,
+          "p95": 93,
+          "p99": 103.217
         },
-        "per_second": 222
+        "per_second": 346
       },
       "26 endpoints slow, round 5": {
         "sending": false,
@@ -1000,12 +1004,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6286.358,
-          "p50": 2324.036,
-          "p95": 4422.423,
-          "p99": 4779.312
+          "max": 134.66,
+          "p50": 53.465,
+          "p95": 100.371,
+          "p99": 109.837
         },
-        "per_second": 134
+        "per_second": 346
       },
       "26 endpoints slow, round 5, first 5 seconds": {
         "sending": false,
@@ -1019,12 +1023,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 6286.358,
-          "p50": 1351.209,
-          "p95": 2649.411,
-          "p99": 2687.226
+          "max": 118.17,
+          "p50": 53.511,
+          "p95": 98.305,
+          "p99": 106.433
         },
-        "per_second": 134
+        "per_second": 346
       },
       "Burst to 100 slow endpoints, round 1": {
         "sending": false,
@@ -1038,12 +1042,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 25065.284,
-          "p50": 11047.167,
-          "p95": 23763.368,
-          "p99": 24839.029
+          "max": 1429.365,
+          "p50": 45.03,
+          "p95": 243.429,
+          "p99": 1300.509
         },
-        "per_second": 0
+        "per_second": 121
       },
       "Burst to 100 slow endpoints, round 1, first 5 seconds": {
         "sending": false,
@@ -1057,12 +1061,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 25065.284,
-          "p50": 22815.648,
-          "p95": 24872.691,
-          "p99": 25021.078
+          "max": 1429.365,
+          "p50": 65.754,
+          "p95": 1321.461,
+          "p99": 1401.468
         },
-        "per_second": 0
+        "per_second": 121
       },
       "Burst to 100 slow endpoints, round 2": {
         "sending": false,
@@ -1076,12 +1080,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 25061.649,
-          "p50": 11321.08,
-          "p95": 23654.298,
-          "p99": 24776.914
+          "max": 1352.076,
+          "p50": 51.923,
+          "p95": 112.86,
+          "p99": 1123.046
         },
-        "per_second": 0
+        "per_second": 120
       },
       "Burst to 100 slow endpoints, round 2, first 5 seconds": {
         "sending": false,
@@ -1095,12 +1099,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 25061.649,
-          "p50": 22726.886,
-          "p95": 24827.157,
-          "p99": 25015.519
+          "max": 1352.076,
+          "p50": 67.373,
+          "p95": 1176.768,
+          "p99": 1292.622
         },
-        "per_second": 0
+        "per_second": 120
       },
       "Burst to 100 slow endpoints, round 3": {
         "sending": false,
@@ -1114,12 +1118,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 25022.866,
-          "p50": 11248.668,
-          "p95": 23737.071,
-          "p99": 24825.435
+          "max": 1352.449,
+          "p50": 53.026,
+          "p95": 148.417,
+          "p99": 1209.501
         },
-        "per_second": 0
+        "per_second": 120
       },
       "Burst to 100 slow endpoints, round 3, first 5 seconds": {
         "sending": false,
@@ -1133,12 +1137,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 25022.866,
-          "p50": 22839.717,
-          "p95": 24861.588,
-          "p99": 24992.611
+          "max": 1352.449,
+          "p50": 71.605,
+          "p95": 1239.944,
+          "p99": 1326.545
         },
-        "per_second": 0
+        "per_second": 120
       },
       "Burst to 100 slow endpoints, round 4": {
         "sending": false,
@@ -1152,12 +1156,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 24970.789,
-          "p50": 10966.049,
-          "p95": 23664.875,
-          "p99": 24762.226
+          "max": 1472.51,
+          "p50": 50.67,
+          "p95": 164.893,
+          "p99": 1227.706
         },
-        "per_second": 0
+        "per_second": 120
       },
       "Burst to 100 slow endpoints, round 4, first 5 seconds": {
         "sending": false,
@@ -1171,12 +1175,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 24970.789,
-          "p50": 22725.363,
-          "p95": 24796.065,
-          "p99": 24944.727
+          "max": 1472.51,
+          "p50": 70.909,
+          "p95": 1265.342,
+          "p99": 1450.754
         },
-        "per_second": 0
+        "per_second": 120
       },
       "Burst to 100 slow endpoints, round 5": {
         "sending": false,
@@ -1190,12 +1194,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 23443.844,
-          "p50": 10914.382,
-          "p95": 22095.17,
-          "p99": 23235.705
+          "max": 1398.454,
+          "p50": 45.292,
+          "p95": 153.173,
+          "p99": 1176.701
         },
-        "per_second": 0
+        "per_second": 128
       },
       "Burst to 100 slow endpoints, round 5, first 5 seconds": {
         "sending": false,
@@ -1209,12 +1213,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 23443.844,
-          "p50": 21311.415,
-          "p95": 23265.051,
-          "p99": 23416.399
+          "max": 1398.454,
+          "p50": 61.365,
+          "p95": 1234.244,
+          "p99": 1359.818
         },
-        "per_second": 0
+        "per_second": 128
       },
       "Burst to 100 slow endpoints, round 5, slow endpoints included": {
         "sending": false,
@@ -1228,12 +1232,12 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 28128.171,
-          "p50": 11704.727,
-          "p95": 23265.051,
-          "p99": 25258.499
+          "max": 45610.69,
+          "p50": 57.027,
+          "p95": 35416.752,
+          "p99": 41672.303
         },
-        "per_second": 0
+        "per_second": 120
       },
       "No endpoint slow, round 1": {
         "sending": false,
@@ -1247,10 +1251,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 691.919,
-          "p50": 55.765,
-          "p95": 316.675,
-          "p99": 439.102
+          "max": 244.478,
+          "p50": 55.922,
+          "p95": 101.637,
+          "p99": 116.623
         },
         "per_second": 420
       },
@@ -1266,10 +1270,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 691.919,
-          "p50": 72.442,
-          "p95": 406.151,
-          "p99": 464.637
+          "max": 129.959,
+          "p50": 60.187,
+          "p95": 103.918,
+          "p99": 124.287
         },
         "per_second": 420
       },
@@ -1285,10 +1289,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 5053.805,
-          "p50": 51.195,
-          "p95": 77.188,
-          "p99": 107.169
+          "max": 243.858,
+          "p50": 52.239,
+          "p95": 93.664,
+          "p99": 111.978
         },
         "per_second": 420
       },
@@ -1304,10 +1308,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 5053.805,
-          "p50": 51.51,
-          "p95": 75.64,
-          "p99": 87.394
+          "max": 115.929,
+          "p50": 51.944,
+          "p95": 92.789,
+          "p99": 101.155
         },
         "per_second": 420
       },
@@ -1323,10 +1327,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 128.526,
-          "p50": 50.068,
-          "p95": 77.184,
-          "p99": 84.699
+          "max": 134.302,
+          "p50": 46.73,
+          "p95": 87.81,
+          "p99": 101.93
         },
         "per_second": 420
       },
@@ -1342,10 +1346,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 128.526,
-          "p50": 52.824,
-          "p95": 79.234,
-          "p99": 93.269
+          "max": 117.9,
+          "p50": 49.23,
+          "p95": 91.218,
+          "p99": 109.081
         },
         "per_second": 420
       },
@@ -1361,10 +1365,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 677.635,
-          "p50": 51.14,
-          "p95": 83.626,
-          "p99": 294.249
+          "max": 115.024,
+          "p50": 51.207,
+          "p95": 93.784,
+          "p99": 101.61
         },
         "per_second": 420
       },
@@ -1380,10 +1384,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 106.194,
-          "p50": 52.032,
-          "p95": 78.319,
-          "p99": 87.406
+          "max": 111.845,
+          "p50": 51.826,
+          "p95": 95.913,
+          "p99": 107.981
         },
         "per_second": 420
       },
@@ -1399,10 +1403,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 5033.514,
-          "p50": 48.716,
-          "p95": 73.573,
-          "p99": 88.271
+          "max": 140.997,
+          "p50": 53.492,
+          "p95": 98.445,
+          "p99": 108.45
         },
         "per_second": 420
       },
@@ -1418,10 +1422,10 @@
         "unexpected": 0,
         "bad_signatures": 0,
         "latency_millis": {
-          "max": 5033.514,
-          "p50": 50.77,
-          "p95": 76.039,
-          "p99": 91.935
+          "max": 110.39,
+          "p50": 54.095,
+          "p95": 98.02,
+          "p99": 104.775
         },
         "per_second": 420
       }

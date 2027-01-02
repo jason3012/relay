@@ -10,3 +10,4 @@ Canonical documents outside the wiki:
 - [Glossary](../../GLOSSARY.md): the words used everywhere
 - [ADR 0001](../adr/0001-postgres-is-the-record-sqs-only-signals.md): Postgres is the record, SQS only signals
 - [ADR 0002](../adr/0002-only-intake-waits-for-the-disk.md): only intake waits for the disk
+- [ADR 0003](../adr/0003-slow-endpoints-share-one-cap.md): slow endpoints share one cap, and long requests leave the quick slots

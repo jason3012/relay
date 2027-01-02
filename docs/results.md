@@ -88,36 +88,37 @@ For 30 seconds, 60 events a second for 40 healthy customers and 150 a second for
 |---|---|
 | 100 endpoints slow: deliveries lost, slow ones included | 0 of 12600 |
 | Burst to 100 slow endpoints: deliveries lost, slow ones included | 0 of 4600 |
-| No endpoint slow: half are faster than | 51 ms (49 to 56) |
-| No endpoint slow: 95% are faster than | 77 ms (74 to 317) |
-| No endpoint slow: 99% are faster than | 107 ms (85 to 439) |
-| No endpoint slow: slowest delivery | 692 ms (129 to 5054) |
-| No endpoint slow, first 5 seconds: half are faster than | 52 ms (51 to 72) |
-| No endpoint slow, first 5 seconds: 95% are faster than | 78 ms (76 to 406) |
-| No endpoint slow, first 5 seconds: 99% are faster than | 92 ms (87 to 465) |
-| 26 endpoints slow: half are faster than | 2324 ms (2323 to 2337) |
-| 26 endpoints slow: 95% are faster than | 4364 ms (4308 to 4422) |
-| 26 endpoints slow: 99% are faster than | 4779 ms (4689 to 4807) |
-| 26 endpoints slow: slowest delivery | 6249 ms (6228 to 6286) |
-| 26 endpoints slow, first 5 seconds: half are faster than | 1351 ms (1327 to 1379) |
-| 26 endpoints slow, first 5 seconds: 95% are faster than | 2652 ms (2643 to 2661) |
-| 26 endpoints slow, first 5 seconds: 99% are faster than | 2689 ms (2687 to 2700) |
-| 100 endpoints slow: half are faster than | 40707 ms (40669 to 40956) |
-| 100 endpoints slow: 95% are faster than | 71614 ms (71135 to 71960) |
-| 100 endpoints slow: 99% are faster than | 72493 ms (72005 to 72840) |
-| 100 endpoints slow: slowest delivery | 72776 ms (72207 to 73044) |
-| 100 endpoints slow, first 5 seconds: half are faster than | 13127 ms (13117 to 13251) |
-| 100 endpoints slow, first 5 seconds: 95% are faster than | 17462 ms (17454 to 17519) |
-| 100 endpoints slow, first 5 seconds: 99% are faster than | 17501 ms (17484 to 17648) |
-| Burst to 100 slow endpoints: half are faster than | 11047 ms (10914 to 11321) |
-| Burst to 100 slow endpoints: 95% are faster than | 23665 ms (22095 to 23763) |
-| Burst to 100 slow endpoints: 99% are faster than | 24777 ms (23236 to 24839) |
-| Burst to 100 slow endpoints: slowest delivery | 25023 ms (23444 to 25065) |
-| Burst to 100 slow endpoints, first 5 seconds: half are faster than | 22727 ms (21311 to 22840) |
-| Burst to 100 slow endpoints, first 5 seconds: 95% are faster than | 24827 ms (23265 to 24873) |
-| Burst to 100 slow endpoints, first 5 seconds: 99% are faster than | 24993 ms (23416 to 25021) |
+| No endpoint slow: endpoints taken for slow by mistake, of 180 | 0 (0 to 0) |
+| No endpoint slow: half are faster than | 52 ms (47 to 56) |
+| No endpoint slow: 95% are faster than | 94 ms (88 to 102) |
+| No endpoint slow: 99% are faster than | 108 ms (102 to 117) |
+| No endpoint slow: slowest delivery | 141 ms (115 to 244) |
+| No endpoint slow, first 5 seconds: half are faster than | 52 ms (49 to 60) |
+| No endpoint slow, first 5 seconds: 95% are faster than | 96 ms (91 to 104) |
+| No endpoint slow, first 5 seconds: 99% are faster than | 108 ms (101 to 124) |
+| 26 endpoints slow: half are faster than | 51 ms (46 to 54) |
+| 26 endpoints slow: 95% are faster than | 95 ms (91 to 100) |
+| 26 endpoints slow: 99% are faster than | 110 ms (106 to 128) |
+| 26 endpoints slow: slowest delivery | 155 ms (135 to 243) |
+| 26 endpoints slow, first 5 seconds: half are faster than | 51 ms (46 to 55) |
+| 26 endpoints slow, first 5 seconds: 95% are faster than | 93 ms (90 to 98) |
+| 26 endpoints slow, first 5 seconds: 99% are faster than | 105 ms (102 to 112) |
+| 100 endpoints slow: half are faster than | 47 ms (45 to 58) |
+| 100 endpoints slow: 95% are faster than | 96 ms (87 to 525) |
+| 100 endpoints slow: 99% are faster than | 380 ms (330 to 940) |
+| 100 endpoints slow: slowest delivery | 491 ms (454 to 1295) |
+| 100 endpoints slow, first 5 seconds: half are faster than | 52 ms (50 to 60) |
+| 100 endpoints slow, first 5 seconds: 95% are faster than | 368 ms (359 to 436) |
+| 100 endpoints slow, first 5 seconds: 99% are faster than | 455 ms (421 to 479) |
+| Burst to 100 slow endpoints: half are faster than | 51 ms (45 to 53) |
+| Burst to 100 slow endpoints: 95% are faster than | 153 ms (113 to 243) |
+| Burst to 100 slow endpoints: 99% are faster than | 1210 ms (1123 to 1301) |
+| Burst to 100 slow endpoints: slowest delivery | 1398 ms (1352 to 1473) |
+| Burst to 100 slow endpoints, first 5 seconds: half are faster than | 67 ms (61 to 72) |
+| Burst to 100 slow endpoints, first 5 seconds: 95% are faster than | 1240 ms (1177 to 1321) |
+| Burst to 100 slow endpoints, first 5 seconds: 99% are faster than | 1360 ms (1293 to 1451) |
 
-2027-01-02 00:45 UTC, commit 08cdaed. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running.
+2027-01-02 01:29 UTC, commit a342c71. Apple M1 Pro, Docker with 8 CPUs and 8.3 GB of memory, 5 other containers running.
 
 ## Autoscaling speed
 

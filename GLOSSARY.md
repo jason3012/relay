@@ -48,6 +48,10 @@ _Avoid_: Broken, open circuit
 The one real delivery sent when a pause ends, to find out whether the endpoint has recovered.
 _Avoid_: Probe, health check
 
+**Slow endpoint**:
+An endpoint that recently took a second or more to answer. Slow endpoints share one limit, until each has answered quickly ten times in a row. A slow endpoint can also be paused.
+_Avoid_: Throttled, degraded
+
 **Disabled endpoint**:
 An endpoint Relay has stopped sending to until someone enables it again.
 _Avoid_: Paused, deleted
