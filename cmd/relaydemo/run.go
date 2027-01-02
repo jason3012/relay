@@ -208,7 +208,7 @@ func (r *runner) throughput() error {
 		"Each number is the median of 3 rounds, with the lowest and highest in brackets. " +
 		"The other rows show what was busy and what was waiting during the rounds. " +
 		"Postgres counts its empty tables just before each round, which is the worst case for its query plans."
-	var perSecond, cpus, postgres, scheduler, slots, queued []float64
+	var perSecond, cpus, postgres, scheduler, slots, queued, slow []float64
 	steps := []string{"receive", "claim", "delete"}
 	pickup := map[string][]float64{}
 	r.result.Busy = map[string]map[string]float64{}
@@ -234,7 +234,7 @@ func (r *runner) throughput() error {
 			return err
 		}
 		took := (after.at.Sub(before.at) - idle).Seconds()
-		sending, err := prometheus(fmt.Sprintf("avg_over_time(sum(relay_worker_sending)[%.0fs:5s])", took))
+		sending, err := prometheus(fmt.Sprintf("avg_over_time(sum(relay_worker_sending{slots='quick'})[%.0fs:5s])", took))
 		if err != nil {
 			return err
 		}
@@ -264,6 +264,12 @@ func (r *runner) throughput() error {
 		scheduler = append(scheduler, (after.scheduler-before.scheduler)/took)
 		slots = append(slots, 100*sending/(workers*perWorker))
 		queued = append(queued, inQueue)
+		n, err := tookASecond()
+		if err != nil {
+			return err
+		}
+		busy["slow_endpoints"] = float64(n)
+		slow = append(slow, float64(n))
 	}
 	r.row("Deliveries per second", "%s", spread(perSecond, "%.0f", ""))
 	r.row("CPUs in use, all of Docker", "%s", spread(cpus, "%.1f", fmt.Sprintf(" of %s", output("docker", "info", "--format", "{{.NCPU}}"))))
@@ -273,8 +279,22 @@ func (r *runner) throughput() error {
 	for i, what := range []string{"receiving messages from the queue", "claiming deliveries in Postgres", "deleting messages from the queue"} {
 		r.row("Time each worker spent "+what+", mid-round", "%s", spread(pickup[steps[i]], "%.0f", "%"))
 	}
-	r.row("Worker slots in use", "%s", spread(slots, "%.0f", "%"))
+	r.row("Quick worker slots in use", "%s", spread(slots, "%.0f", "%"))
+	r.row("Endpoints taken for slow by mistake, of 200", "%s", spread(slow, "%.0f", ""))
 	return nil
+}
+
+// tookASecond counts the endpoints in this round that had a request run for a
+// second or more, which makes them slow. In a round of quick endpoints, each one
+// is a healthy endpoint that Relay held back by mistake.
+func tookASecond() (n int, err error) {
+	out, err := exec.Command("kubectl", "exec", "postgres-0", "--", "psql", "-U", "relay", "-qtAc", `
+		SELECT count(DISTINCT endpoint_id) FROM attempts a JOIN deliveries d ON d.id = a.delivery_id
+		WHERE finished_at - started_at >= interval '1 second'`).Output()
+	if err == nil {
+		n, err = strconv.Atoi(strings.TrimSpace(string(out)))
+	}
+	return n, err
 }
 
 // usage is what has been used since the start, in seconds.
@@ -418,6 +438,7 @@ func (r *runner) slowEndpoints() error {
 		{"Burst to 100 slow endpoints", 50, 500, 0},
 	}
 	all, early := map[string][]*Stats{}, map[string][]*Stats{}
+	var mistaken []float64
 	for i := range rounds {
 		for _, c := range cases {
 			if err := r.configure(fast+others, 20, "worker.minReplicas=1", "worker.maxReplicas=1"); err != nil {
@@ -446,6 +467,13 @@ func (r *runner) slowEndpoints() error {
 			}
 			all[c.name], early[c.name] = append(all[c.name], s), append(early[c.name], e)
 			r.result.Stats[name], r.result.Stats[name+", "+first5] = s, e
+			if c.late == 0 {
+				n, err := tookASecond()
+				if err != nil {
+					return err
+				}
+				mistaken = append(mistaken, float64(n))
+			}
 			if i == rounds-1 && c.late == others {
 				// The slow deliveries must all arrive too, however long it takes.
 				everyone, err := r.settleCleanly(15*time.Minute, "")
@@ -457,6 +485,7 @@ func (r *runner) slowEndpoints() error {
 			}
 		}
 	}
+	r.row("No endpoint slow: endpoints taken for slow by mistake, of 180", "%s", spread(mistaken, "%.0f", ""))
 	for _, c := range cases {
 		r.latencyRows(c.name+": ", all[c.name]...)
 		var slowest []float64
@@ -560,6 +589,9 @@ func (r *runner) configure(customers, answerMillis int, settings ...string) erro
 	if err := command("kubectl", "rollout", "status", "deployment/relay-worker", "--timeout", "3m"); err != nil {
 		return err
 	}
+	// A worker killed while it waits for messages may still be handed one, which
+	// then stays hidden for 5 seconds. Its wait ends after 5 seconds too.
+	time.Sleep(6 * time.Second)
 
 	for _, s := range settings {
 		if text, ok := strings.CutPrefix(s, "worker.minReplicas="); ok {

@@ -35,10 +35,10 @@ var (
 		Buckets: []float64{.01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60, 300},
 	})
 
-	Sending = promauto.NewGauge(prometheus.GaugeOpts{
+	Sending = promauto.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "relay_worker_sending",
-		Help: "Requests this worker has in progress.",
-	})
+		Help: "Requests this worker has in progress, by the slots they use. Long ones have run for a second or more.",
+	}, []string{"slots"})
 
 	PickupSeconds = promauto.NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "relay_worker_pickup_seconds",
@@ -61,6 +61,11 @@ var (
 		Name: "relay_endpoints",
 		Help: "Endpoints by status.",
 	}, []string{"status"})
+
+	SlowEndpoints = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "relay_slow_endpoints",
+		Help: "Endpoints that share the limit for slow ones. They are counted in relay_endpoints too.",
+	})
 )
 
 // Serve answers Prometheus and health checks until ctx ends.

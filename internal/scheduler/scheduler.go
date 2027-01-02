@@ -80,6 +80,7 @@ func (s *Scheduler) reportCounts(ctx context.Context) {
 			for status, n := range counts.Endpoints {
 				metrics.Endpoints.WithLabelValues(status).Set(float64(n))
 			}
+			metrics.SlowEndpoints.Set(float64(counts.Slow))
 		} else if ctx.Err() == nil {
 			s.Log.Warn("could not count deliveries", "error", err)
 		}

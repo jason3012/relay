@@ -247,7 +247,7 @@
    "id": 6,
    "type": "timeseries",
    "title": "Workers",
-   "description": "Requests in progress use the right axis.",
+   "description": "Requests use the right axis. They move to long slots after one second.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -299,8 +299,8 @@
      "refId": "A"
     },
     {
-     "expr": "sum(relay_worker_sending)",
-     "legendFormat": "requests in progress",
+     "expr": "sum by (slots) (relay_worker_sending)",
+     "legendFormat": "requests in {{slots}} slots",
      "refId": "B"
     }
    ]
@@ -353,7 +353,7 @@
    "id": 8,
    "type": "timeseries",
    "title": "Endpoints by status",
-   "description": "",
+   "description": "Slow endpoints are counted as enabled or paused too.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -390,6 +390,11 @@
      "expr": "max by (status) (relay_endpoints)",
      "legendFormat": "{{status}}",
      "refId": "A"
+    },
+    {
+     "expr": "max(relay_slow_endpoints)",
+     "legendFormat": "slow",
+     "refId": "B"
     }
    ]
   }

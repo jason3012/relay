@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jason3012/relay/internal/health"
 	"github.com/jason3012/relay/internal/metrics"
 	"github.com/jason3012/relay/internal/netguard"
 	"github.com/jason3012/relay/internal/queue"
@@ -31,7 +32,8 @@ type Worker struct {
 	Clock retry.Clock
 	Rules store.Rules
 	Guard netguard.Guard
-	// Concurrency is the most requests in progress at once.
+	// Concurrency is the most requests that may be in their first second at
+	// once. As many again may take longer.
 	Concurrency int
 	// SlowLimit is the most requests in progress, for all workers together, to
 	// endpoints that are slow.
@@ -45,42 +47,44 @@ type Worker struct {
 
 // Run works until ctx ends, then finishes the requests already in progress.
 func (w *Worker) Run(ctx context.Context) {
-	client := newClient(w.Guard, w.Concurrency)
-	slots := make(chan struct{}, w.Concurrency)
+	client := newClient(w.Guard, 2*w.Concurrency)
+	// Every request starts in a quick slot. After health.SlowAfter it moves to a
+	// long one, so that slow endpoints nobody knew about can't keep the others
+	// waiting until they answer.
+	quick, long := make(slots, w.Concurrency), make(slots, w.Concurrency)
 	var sending sync.WaitGroup
 	defer sending.Wait()
 	for ctx.Err() == nil {
 		// Receive only what can start now. A message held while waiting for a
 		// free slot would be hidden from workers that have one.
-		free := takeSlots(ctx, slots)
+		free := quick.take(ctx)
 		claims, leaseEnd, err := w.receive(ctx, free)
 		for range free - len(claims) {
-			<-slots
+			<-quick
 		}
 		if err != nil && ctx.Err() == nil {
 			w.Log.Error("could not take work", "error", err)
 			time.Sleep(500 * time.Millisecond)
 		}
 		for _, c := range claims {
-			sending.Go(func() {
-				defer func() { <-slots }()
-				w.deliver(client, c, leaseEnd)
-			})
+			sending.Go(func() { w.deliver(client, c, leaseEnd, quick, long) })
 		}
 	}
 }
 
-// takeSlots waits for one slot, then takes as many more as are free, up to one
-// batch.
-func takeSlots(ctx context.Context, slots chan struct{}) int {
+// slots holds one value for each slot in use.
+type slots chan struct{}
+
+// take waits for one slot, then takes as many more as are free, up to one batch.
+func (s slots) take(ctx context.Context) int {
 	select {
-	case slots <- struct{}{}:
+	case s <- struct{}{}:
 	case <-ctx.Done():
 		return 0
 	}
 	for n := 1; n < queue.BatchSize; n++ {
 		select {
-		case slots <- struct{}{}:
+		case s <- struct{}{}:
 		default:
 			return n
 		}
@@ -129,14 +133,39 @@ func pickedUp(step string, began time.Time) time.Time {
 	return now
 }
 
-func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time) {
+// deliver sends c and records the result. It starts with one of the quick slots,
+// and frees the slot it ends with.
+func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time, quick, long slots) {
+	slot := quick
+	defer func() { <-slot }()
 	ctx, cancel := context.WithTimeout(context.Background(), w.Timeout)
-	metrics.Sending.Inc()
+	metrics.Sending.WithLabelValues("quick").Inc()
+	sending := "quick"
 	began := time.Now()
-	result := w.send(ctx, client, c)
+	done := make(chan store.Result, 1)
+	go func() { done <- w.send(ctx, client, c) }()
+	var result store.Result
+	slow := time.NewTimer(health.SlowAfter)
+	select {
+	case result = <-done:
+	case <-slow.C:
+		// Mark it first. The freed slot is filled at once, and until the mark is
+		// saved, this endpoint's next delivery could take it.
+		w.markSlow(c)
+		select {
+		case result = <-done:
+		case long <- struct{}{}:
+			<-quick
+			slot, sending = long, "long"
+			metrics.Sending.WithLabelValues("quick").Dec()
+			metrics.Sending.WithLabelValues("long").Inc()
+			result = <-done
+		}
+	}
+	slow.Stop()
 	result.Took = time.Since(began)
 	metrics.AttemptSeconds.Observe(result.Took.Seconds())
-	metrics.Sending.Dec()
+	metrics.Sending.WithLabelValues(sending).Dec()
 	cancel()
 
 	// Keep trying to record until the lease ends. After that the
@@ -165,6 +194,18 @@ func (w *Worker) deliver(client *http.Client, c store.Claim, leaseEnd time.Time)
 			return
 		case <-time.After(250 * time.Millisecond):
 		}
+	}
+}
+
+// markSlow tells every scheduler and worker that the endpoint is slow while its
+// request still runs. If that fails, Finish records it later.
+func (w *Worker) markSlow(c store.Claim) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	// Many requests can get here at once and wait for a connection, so a
+	// timeout doesn't mean that the connections are frozen.
+	if err := w.Store.MarkSlow(ctx, c.EndpointID); err != nil {
+		w.Log.Warn("could not mark the endpoint as slow", "endpoint", c.EndpointID, "error", err)
 	}
 }
 
