@@ -23,6 +23,10 @@ allowPrivateAddresses: ""
 
 # Most requests queued or in progress for one endpoint.
 endpointLimit: 10
+# Most requests queued or in progress for all slow endpoints together. Empty
+# means half of what worker.minReplicas workers can have in progress, because
+# only those are certain to run. It can be set lower, not higher.
+slowLimit: null
 # Most deliveries queued at once. Must be larger than
 # worker.maxReplicas * worker.messagesPerReplica, or scaling stops early.
 queueCap: 1000

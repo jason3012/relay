@@ -19,11 +19,9 @@ type Scheduler struct {
 	Queue *queue.Queue
 	Log   *slog.Logger
 	Rules store.Rules
-	// QueueCap is the most deliveries queued at once. The rest of the backlog
-	// waits in Postgres.
-	QueueCap int
-	// EndpointLimit is the most deliveries queued or sending for one endpoint.
-	EndpointLimit int
+	// Limits decide how much is queued. The rest of the backlog waits in
+	// Postgres.
+	Limits store.Limits
 	// QueueTimeout is how long a delivery stays queued before the scheduler
 	// checks whether its message was lost.
 	QueueTimeout time.Duration
@@ -122,7 +120,7 @@ func (s *Scheduler) resendLost(ctx context.Context) error {
 }
 
 func (s *Scheduler) queueDue(ctx context.Context) error {
-	ids, err := s.Store.QueueDue(ctx, s.QueueCap, s.EndpointLimit, s.QueueTimeout)
+	ids, err := s.Store.QueueDue(ctx, s.Limits, s.QueueTimeout)
 	if err != nil {
 		return err
 	}

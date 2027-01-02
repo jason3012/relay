@@ -106,12 +106,15 @@ func runScheduler(ctx context.Context, log *slog.Logger, s *store.Store) error {
 	var e env
 	clock, limit := e.clock(), e.endpointLimit()
 	sched := &scheduler.Scheduler{
-		Store:         s,
-		Log:           log,
-		Rules:         rules(clock, limit),
-		EndpointLimit: limit,
-		QueueCap:      e.positiveInt("RELAY_QUEUE_CAP", 1000),
-		QueueTimeout:  e.duration("RELAY_QUEUE_TIMEOUT", 30*time.Second),
+		Store: s,
+		Log:   log,
+		Rules: rules(clock, limit),
+		Limits: store.Limits{
+			Queue:    e.positiveInt("RELAY_QUEUE_CAP", 1000),
+			Endpoint: limit,
+			Slow:     e.slowLimit(),
+		},
+		QueueTimeout: e.duration("RELAY_QUEUE_TIMEOUT", 30*time.Second),
 	}
 	if e.err != nil {
 		return e.err
@@ -134,6 +137,7 @@ func runWorker(ctx context.Context, log *slog.Logger, s *store.Store) error {
 		Clock:       clock,
 		Rules:       rules(clock, e.endpointLimit()),
 		Concurrency: e.positiveInt("RELAY_CONCURRENCY", 200),
+		SlowLimit:   e.slowLimit(),
 		Timeout:     e.duration("RELAY_TIMEOUT", 15*time.Second),
 		Lease:       e.duration("RELAY_LEASE", 30*time.Second),
 	}
@@ -220,6 +224,8 @@ func (e *env) duration(name string, fallback time.Duration) time.Duration {
 }
 
 func (e *env) endpointLimit() int { return e.positiveInt("RELAY_ENDPOINT_LIMIT", 10) }
+
+func (e *env) slowLimit() int { return e.positiveInt("RELAY_SLOW_LIMIT", 100) }
 
 func (e *env) clock() retry.Clock {
 	v := os.Getenv("RELAY_CLOCK_SPEED")

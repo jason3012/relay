@@ -43,7 +43,7 @@ func addDeliveries(t *testing.T, s *store.Store, n int) (eventIDs []string) {
 
 func queueDue(t *testing.T, s *store.Store, limit int) []int64 {
 	t.Helper()
-	ids, err := s.QueueDue(context.Background(), limit, 1000, minute)
+	ids, err := s.QueueDue(context.Background(), store.Limits{Queue: limit, Endpoint: 1000, Slow: 1000}, minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,12 +54,12 @@ func TestAStaleMessageClaimsNothing(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	addDeliveries(t, s, 1)
 	ids := queueDue(t, s, 10)
-	first, err := s.Claim(ctx, ids, minute)
+	first, err := s.Claim(ctx, ids, 1000, minute)
 	if err != nil || len(first) != 1 {
 		t.Fatalf("got %d claims, error %v", len(first), err)
 	}
 	for _, when := range []string{"while sending", "after success"} {
-		again, err := s.Claim(ctx, ids, minute)
+		again, err := s.Claim(ctx, ids, 1000, minute)
 		if err != nil || len(again) != 0 {
 			t.Errorf("%s: a stale message got %d claims, error %v", when, len(again), err)
 		}
@@ -72,14 +72,14 @@ func TestAStaleMessageClaimsNothing(t *testing.T) {
 func TestAResultAfterTheLeaseChangesNothing(t *testing.T) {
 	s, ctx := open(t), context.Background()
 	event := addDeliveries(t, s, 1)[0]
-	late, err := s.Claim(ctx, queueDue(t, s, 10), 0)
+	late, err := s.Claim(ctx, queueDue(t, s, 10), 1000, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n, err := s.RecoverCrashed(ctx, retryNow); n != 1 || err != nil {
 		t.Fatalf("recovered %d, error %v", n, err)
 	}
-	current, err := s.Claim(ctx, queueDue(t, s, 10), minute)
+	current, err := s.Claim(ctx, queueDue(t, s, 10), 1000, minute)
 	if err != nil || len(current) != 1 {
 		t.Fatalf("got %d claims, error %v", len(current), err)
 	}
@@ -160,7 +160,7 @@ func TestSchedulersRunningTogetherShareOneCap(t *testing.T) {
 	for range 8 {
 		wg.Go(func() {
 			for range 10 {
-				if _, err := s.QueueDue(ctx, 20, 1000, minute); err != nil {
+				if _, err := s.QueueDue(ctx, store.Limits{Queue: 20, Endpoint: 1000, Slow: 1000}, minute); err != nil {
 					t.Error(err)
 				}
 			}
@@ -188,11 +188,11 @@ func TestNoEndpointGetsMoreThanItsLimitOrTheWholeQueue(t *testing.T) {
 		}
 	}
 	// Six slots for six endpoints, and one has 100 older deliveries waiting.
-	first, err := s.QueueDue(ctx, 6, 4, minute)
+	first, err := s.QueueDue(ctx, store.Limits{Queue: 6, Endpoint: 4, Slow: 1000}, minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	claims, err := s.Claim(ctx, first, minute)
+	claims, err := s.Claim(ctx, first, 1000, minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestNoEndpointGetsMoreThanItsLimitOrTheWholeQueue(t *testing.T) {
 	}
 	// One is being sent, so the busy endpoint may have three more.
 	for _, want := range []int{3, 0} {
-		ids, err := s.QueueDue(ctx, 100, 4, minute)
+		ids, err := s.QueueDue(ctx, store.Limits{Queue: 100, Endpoint: 4, Slow: 1000}, minute)
 		if err != nil || len(ids) != want {
 			t.Errorf("queued %d, error %v, want %d", len(ids), err, want)
 		}
@@ -237,7 +237,7 @@ func TestQueuingStaysFastBesideAHugeReplay(t *testing.T) {
 		}
 	}
 	began := time.Now()
-	ids, err := s.QueueDue(ctx, 1000, 10, minute)
+	ids, err := s.QueueDue(ctx, store.Limits{Queue: 1000, Endpoint: 10, Slow: 1000}, minute)
 	took := time.Since(began)
 	if err != nil || len(ids) != 11 {
 		t.Errorf("queued %d, error %v, want 10 and 1", len(ids), err)

@@ -3,6 +3,18 @@ app.kubernetes.io/part-of: relay
 app.kubernetes.io/component: {{ . }}
 {{- end }}
 
+{{/* Slow endpoints must leave room in the workers, and in the queue too. */}}
+{{- define "relay.slowLimit" -}}
+{{- $slots := mul (max 1 (int .Values.worker.minReplicas)) (int .Values.worker.concurrency) }}
+{{- $most := max 1 (min (div $slots 2) (div (sub (int .Values.queueCap) 1) 2)) }}
+{{- $limit := .Values.slowLimit }}
+{{- if kindIs "invalid" $limit }}{{ $limit = $most }}{{ end }}
+{{- if or (lt (int $limit) 1) (gt (int $limit) (int $most)) }}
+{{- fail (printf "slowLimit must be from 1 to %d, which is half of what worker.minReplicas workers or the queue can hold" (int $most)) }}
+{{- end }}
+{{- int $limit }}
+{{- end }}
+
 {{- define "relay.env" -}}
 - name: RELAY_DATABASE_URL
   valueFrom: {secretKeyRef: {name: {{ .Values.databaseSecret }}, key: url}}
@@ -14,6 +26,8 @@ app.kubernetes.io/component: {{ . }}
   value: {{ .Values.allowPrivateAddresses | quote }}
 - name: RELAY_ENDPOINT_LIMIT
   value: {{ .Values.endpointLimit | quote }}
+- name: RELAY_SLOW_LIMIT
+  value: {{ include "relay.slowLimit" . | quote }}
 - name: RELAY_QUEUE_NAME
   value: {{ .Values.queue.name }}
 - name: AWS_REGION

@@ -49,7 +49,7 @@ func (i isolation) count(where string) int {
 
 func (i isolation) queue() []int64 {
 	i.t.Helper()
-	ids, err := i.QueueDue(context.Background(), 100, 10, minute)
+	ids, err := i.QueueDue(context.Background(), store.Limits{Queue: 100, Endpoint: 10, Slow: 1000}, minute)
 	if err != nil {
 		i.t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func (i isolation) queue() []int64 {
 
 func (i isolation) claim(ids []int64) []store.Claim {
 	i.t.Helper()
-	claims, err := i.Claim(context.Background(), ids, minute)
+	claims, err := i.Claim(context.Background(), ids, 1000, minute)
 	if err != nil {
 		i.t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestWorkersNeverSendTwoTestsAtOnce(t *testing.T) {
 		i.exec(`UPDATE endpoints SET pauses = 1, resume_at = now()`)
 		var wg sync.WaitGroup
 		for _, id := range ids {
-			wg.Go(func() { i.Claim(context.Background(), []int64{id}, minute) })
+			wg.Go(func() { i.Claim(context.Background(), []int64{id}, 1000, minute) })
 		}
 		wg.Wait()
 		if n := i.count(`state = 'sending'`); n != 1 {
@@ -175,7 +175,7 @@ func TestClaimSeesAPauseThatIsBeingSaved(t *testing.T) {
 	var claims []store.Claim
 	var err error
 	i.whileChanging(`pauses = 1, resume_at = now() + interval '1 minute'`, func() {
-		claims, err = i.Claim(context.Background(), ids, minute)
+		claims, err = i.Claim(context.Background(), ids, 1000, minute)
 	})
 	if err != nil || len(claims) != 0 {
 		t.Errorf("claimed %d, error %v, want none during the pause", len(claims), err)
@@ -277,10 +277,10 @@ func TestIntakeAndDeliveryDoNotDeadlock(t *testing.T) {
 		})
 		wg.Go(func() {
 			for ctx.Err() == nil {
-				ids, err := i.QueueDue(ctx, 100, 50, minute)
+				ids, err := i.QueueDue(ctx, store.Limits{Queue: 100, Endpoint: 50, Slow: 1000}, minute)
 				check(err)
 				check(i.FailDisabled(ctx))
-				claims, err := i.Claim(ctx, ids[:min(len(ids), 10)], minute)
+				claims, err := i.Claim(ctx, ids[:min(len(ids), 10)], 1000, minute)
 				check(err)
 				for n, c := range claims {
 					outcome := store.Succeeded

@@ -33,6 +33,9 @@ type Worker struct {
 	Guard netguard.Guard
 	// Concurrency is the most requests in progress at once.
 	Concurrency int
+	// SlowLimit is the most requests in progress, for all workers together, to
+	// endpoints that are slow.
+	SlowLimit int
 	// Timeout limits one whole request.
 	Timeout time.Duration
 	// Lease is how long a claimed delivery belongs to this worker. It must be
@@ -104,7 +107,7 @@ func (w *Worker) receive(ctx context.Context, max int) (claims []store.Claim, le
 		ids[i] = m.DeliveryID
 	}
 	leaseEnd = time.Now().Add(w.Lease)
-	claims, err = w.Store.Claim(ctx, ids, w.Lease)
+	claims, err = w.Store.Claim(ctx, ids, w.SlowLimit, w.Lease)
 	w.Store.DropIfFrozen(err)
 	if err != nil {
 		return nil, leaseEnd, err

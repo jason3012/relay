@@ -63,11 +63,20 @@ type Result struct {
 	Took time.Duration
 }
 
-// QueueDue marks due deliveries as queued and returns their IDs. It never lets
-// more than limit be queued in total, or more than perEndpoint be queued or
-// sending for one endpoint. The caller sends the messages afterwards, because a
+// Limits are the most deliveries that may be on their way at once.
+type Limits struct {
+	// Queue is the most queued in total.
+	Queue int
+	// Endpoint is the most queued or sending for one endpoint.
+	Endpoint int
+	// Slow is the most queued or sending for all slow endpoints together.
+	Slow int
+}
+
+// QueueDue marks due deliveries as queued, within limits, and returns their IDs.
+// The caller sends the messages afterwards, because a
 // message that arrived before this commit would look stale.
-func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout time.Duration) ([]int64, error) {
+func (s *Store) QueueDue(ctx context.Context, limits Limits, timeout time.Duration) ([]int64, error) {
 	var ids []int64
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if leader, err := lead(ctx, tx); err != nil || !leader {
@@ -77,31 +86,48 @@ func (s *Store) QueueDue(ctx context.Context, limit, perEndpoint int, timeout ti
 		// second, so endpoints with a backlog can't use up the whole queue.
 		// MATERIALIZED makes Postgres choose once. It may otherwise choose again
 		// for each row, and then the limits would not limit anything.
+		//
+		// Slow endpoints share limits.Slow. The one that had its last turn
+		// longest ago goes first, however old the others' deliveries are, so a
+		// short hiccup doesn't put an endpoint behind everyone's backlog.
 		rows, err := tx.Query(ctx, `
 			WITH active AS (
 				SELECT endpoint_id, count(*) AS n FROM deliveries
 				WHERE state IN ('queued', 'sending') GROUP BY endpoint_id
 			), ready AS (
-				SELECT e.id, coalesce(active.n, 0) AS active, CASE
+				SELECT e.id, e.quick_needed > 0 AS slow, e.slow_turn_at, coalesce(active.n, 0) AS active, CASE
 					WHEN e.pauses > 0 THEN 1
 					WHEN e.allowance > 0 THEN least(e.allowance, $2)
 					ELSE $2 END AS allowed
 				FROM endpoints e LEFT JOIN active ON active.endpoint_id = e.id
 				WHERE e.disabled_at IS NULL AND (e.resume_at IS NULL OR e.resume_at <= now())
-			), chosen AS MATERIALIZED (
-				SELECT due.id FROM ready CROSS JOIN LATERAL (
+			), due AS NOT MATERIALIZED (
+				SELECT next.id, next.due_at, next.turn, ready.slow, ready.slow_turn_at
+				FROM ready CROSS JOIN LATERAL (
 					SELECT id, due_at, active + row_number() OVER (ORDER BY due_at, id) AS turn
 					FROM deliveries
 					WHERE endpoint_id = ready.id AND state = 'waiting' AND due_at <= now()
 					ORDER BY due_at, id
 					LIMIT greatest(0, allowed - active)
-				) due
+				) next
+			), slow AS MATERIALIZED (
+				SELECT id, due_at, turn FROM due WHERE slow
+				ORDER BY turn, slow_turn_at NULLS FIRST, due_at, id
+				LIMIT greatest(0, $4 - (
+					SELECT coalesce(sum(active.n), 0) FROM active JOIN endpoints e ON e.id = active.endpoint_id
+					WHERE e.quick_needed > 0))
+			), chosen AS MATERIALIZED (
+				SELECT id FROM (
+					SELECT id, due_at, turn FROM slow
+					UNION ALL
+					SELECT id, due_at, turn FROM due WHERE NOT slow
+				) every
 				ORDER BY turn, due_at
 				LIMIT greatest(0, $1 - (SELECT count(*) FROM deliveries WHERE state = 'queued'))
 			)
 			UPDATE deliveries d SET state = 'queued', due_at = now() + $3
 			FROM chosen WHERE d.id = chosen.id AND d.state = 'waiting'
-			RETURNING d.id`, limit, perEndpoint, timeout)
+			RETURNING d.id`, limits.Queue, limits.Endpoint, timeout, limits.Slow)
 		if err != nil {
 			return err
 		}
@@ -179,9 +205,10 @@ func (s *Store) Requeue(ctx context.Context, limit int, timeout time.Duration) (
 }
 
 // Claim starts an attempt for each delivery that is still queued. The others
-// are left out: their messages are stale. Deliveries whose endpoint was paused
-// or disabled after they were queued go back to waiting.
-func (s *Store) Claim(ctx context.Context, ids []int64, lease time.Duration) ([]Claim, error) {
+// are left out: their messages are stale. Deliveries go back to waiting if their
+// endpoint was paused or disabled after they were queued, or became slow while
+// slowLimit requests to slow endpoints are already in progress.
+func (s *Store) Claim(ctx context.Context, ids []int64, slowLimit int, lease time.Duration) ([]Claim, error) {
 	var claims []Claim
 	// A batch is one round trip and one transaction.
 	batch := &pgx.Batch{}
@@ -201,11 +228,15 @@ func (s *Store) Claim(ctx context.Context, ids []int64, lease time.Duration) ([]
 					SELECT FROM deliveries other WHERE other.endpoint_id = e.id
 					AND (other.state = 'sending' OR other.state = 'queued' AND other.id = ANY($1) AND other.id < d.id)
 				)
+				OR e.quick_needed > 0 AND (
+					SELECT count(*) FROM deliveries s JOIN endpoints se ON se.id = s.endpoint_id
+					WHERE s.state = 'sending' AND se.quick_needed > 0
+				) >= $2
 			)
 			ORDER BY d.id FOR UPDATE OF d
 		)
 		UPDATE deliveries SET state = 'waiting', due_at = now()
-		WHERE id IN (SELECT id FROM held) AND state = 'queued'`, ids)
+		WHERE id IN (SELECT id FROM held) AND state = 'queued'`, ids, slowLimit)
 	batch.Queue(`
 		WITH claimed AS (
 			SELECT d.id, e.pauses > 0 AS is_test FROM deliveries d JOIN endpoints e ON e.id = d.endpoint_id
