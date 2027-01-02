@@ -50,6 +50,7 @@ var scenarios = []scenario{
 	{"throughput", "Deliveries per second", (*runner).throughput},
 	{"latency", "Delivery latency", (*runner).latency},
 	{"isolation", "Effect of broken endpoints on healthy ones", (*runner).isolation},
+	{"slow", "Effect of many slow endpoints on healthy ones", (*runner).slowEndpoints},
 	{"autoscaling", "Autoscaling speed", (*runner).autoscaling},
 }
 
@@ -395,6 +396,88 @@ func (r *runner) isolation() error {
 	return nil
 }
 
+// slowEndpoints sends the healthy customers the same events in every round.
+func (r *runner) slowEndpoints() error {
+	const fast, others, rounds, seconds = 40, 50, 5, 30
+	const first5 = "first 5 seconds"
+	r.result.Setup = "For 30 seconds, 60 events a second for 40 healthy customers and 150 a second for 50 others, " +
+		"with 2 endpoints each. All answer within 20 ms, or some of the others take 5 seconds, and get more than they can take. " +
+		"In the burst, the others get 500 events at once instead, which is 10 deliveries for each endpoint. " +
+		"Only the 40 healthy customers are measured. 1 worker. " +
+		"Each number is the median of 5 rounds, with the lowest and highest in brackets. " +
+		"The rows for the first 5 seconds show what happens while Relay finds out who is slow. " +
+		"The rounds with no endpoint slow do the most work, because all their deliveries finish."
+	cases := []struct {
+		name         string
+		late         int // customers
+		events, rate int // for the others
+	}{
+		{"No endpoint slow", 0, 150 * seconds, 150},
+		{"26 endpoints slow", 13, 150 * seconds, 150},
+		{"100 endpoints slow", 50, 150 * seconds, 150},
+		{"Burst to 100 slow endpoints", 50, 500, 0},
+	}
+	all, early := map[string][]*Stats{}, map[string][]*Stats{}
+	for i := range rounds {
+		for _, c := range cases {
+			if err := r.configure(fast+others, 20, "worker.minReplicas=1", "worker.maxReplicas=1"); err != nil {
+				return err
+			}
+			if c.late > 0 {
+				if err := r.mode(fast, fast+c.late, late, c.name); err != nil {
+					return err
+				}
+			}
+			if err := r.post("send", Send{Events: 60 * seconds, Rate: 60, Senders: 30, End: fast}); err != nil {
+				return err
+			}
+			if err := r.post("send", Send{Events: c.events, Rate: c.rate, Senders: 40, First: fast, End: fast + others}); err != nil {
+				return err
+			}
+			healthyOnly := fmt.Sprintf("first=0&end=%d", fast)
+			name := fmt.Sprintf("%s, round %d", c.name, i+1)
+			s, err := r.settleCleanly(5*time.Minute, healthyOnly)
+			if err != nil {
+				return err
+			}
+			e, err := r.settleCleanly(time.Minute, healthyOnly+"&early=5s")
+			if err != nil {
+				return err
+			}
+			all[c.name], early[c.name] = append(all[c.name], s), append(early[c.name], e)
+			r.result.Stats[name], r.result.Stats[name+", "+first5] = s, e
+			if i == rounds-1 && c.late == others {
+				// The slow deliveries must all arrive too, however long it takes.
+				everyone, err := r.settleCleanly(15*time.Minute, "")
+				if err != nil {
+					return err
+				}
+				r.result.Stats[name+", slow endpoints included"] = everyone
+				r.row(c.name+": deliveries lost, slow ones included", "%d of %d", everyone.Expected-everyone.Delivered, everyone.Expected)
+			}
+		}
+	}
+	for _, c := range cases {
+		r.latencyRows(c.name+": ", all[c.name]...)
+		var slowest []float64
+		for _, s := range all[c.name] {
+			slowest = append(slowest, s.LatencyMillis["max"])
+		}
+		r.row(c.name+": slowest delivery", "%s", spread(slowest, "%.0f", " ms"))
+		r.latencyRows(c.name+", "+first5+": ", early[c.name]...)
+	}
+	return nil
+}
+
+// settleCleanly is settle for a scenario in which every delivery must succeed.
+func (r *runner) settleCleanly(limit time.Duration, query string) (*Stats, error) {
+	s, err := r.settle(limit, query)
+	if err == nil && s.Failed+s.Unexpected+s.BadSignatures > 0 {
+		err = fmt.Errorf("%d failed, %d unexpected and %d wrongly signed deliveries", s.Failed, s.Unexpected, s.BadSignatures)
+	}
+	return s, err
+}
+
 func (r *runner) autoscaling() error {
 	const rounds, most = 3, 8
 	r.result.Setup = "80,000 events for 100 customers with 2 endpoints each, sent as fast as Relay accepts them. " +
@@ -468,6 +551,16 @@ func (r *runner) configure(customers, answerMillis int, settings ...string) erro
 	if err := command("kubectl", "exec", "postgres-0", "--", "psql", "-U", "relay", "-qc", "TRUNCATE customers CASCADE", "-c", "ANALYZE"); err != nil {
 		return err
 	}
+	// Requests from the round before can't save their results now that their
+	// endpoints are gone, and would keep trying. Deleting waits until the old
+	// workers have really stopped. A rolling restart does not.
+	if err := command("kubectl", "delete", "pod", "-l", "app.kubernetes.io/component=worker", "--grace-period", "1", "--timeout", "1m"); err != nil {
+		return err
+	}
+	if err := command("kubectl", "rollout", "status", "deployment/relay-worker", "--timeout", "3m"); err != nil {
+		return err
+	}
+
 	for _, s := range settings {
 		if text, ok := strings.CutPrefix(s, "worker.minReplicas="); ok {
 			var n int

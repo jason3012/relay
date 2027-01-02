@@ -33,7 +33,10 @@ const (
 	healthy Mode = "healthy"
 	down    Mode = "down" // answers 500
 	slow    Mode = "slow" // answers after Relay has given up
+	late    Mode = "late" // answers correctly, after lateAnswer
 )
+
+const lateAnswer = 5 * time.Second
 
 // SetMode changes customers First up to, and not including, End.
 type SetMode struct {
@@ -76,6 +79,12 @@ type receipt struct {
 	endpoint int
 }
 
+// arrival is the first time an endpoint answered a delivery with 200.
+type arrival struct {
+	latency time.Duration
+	sent    time.Time // when Relay accepted the event
+}
+
 type demo struct {
 	api, key, self string
 
@@ -88,7 +97,8 @@ type demo struct {
 	sending    int
 	retries    int
 	confirmed  map[string]int // event to customer
-	first      map[receipt]time.Duration
+	first      map[receipt]arrival
+	began      time.Time // when sending began
 	arrivals   []time.Time
 	duplicates int
 	badSigns   int
@@ -136,7 +146,7 @@ func (d *demo) prepare(ctx context.Context, s Setup) error {
 	n := 2 * s.Customers
 	d.setup, d.prefix = s, strconv.FormatInt(time.Now().UnixMilli(), 36)
 	d.ids, d.secrets, d.modes = make([]string, n), make([]string, n), slices.Repeat([]Mode{healthy}, n)
-	d.confirmed, d.first = map[string]int{}, map[receipt]time.Duration{}
+	d.confirmed, d.first = map[string]int{}, map[receipt]arrival{}
 	d.arrivals, d.retries, d.duplicates, d.badSigns = nil, 0, 0, 0
 	for c := range s.Customers {
 		if err := d.call(ctx, "PUT", "/v1/customers/"+d.customer(c), map[string]string{"name": d.customer(c)}, nil); err != nil {
@@ -172,6 +182,9 @@ func (d *demo) send(_ context.Context, s Send) error {
 	defer d.mu.Unlock()
 	if s.First < 0 || s.End > d.setup.Customers || s.First >= s.End || s.Senders < 1 {
 		return fmt.Errorf("invalid request")
+	}
+	if d.sending == 0 {
+		d.began = time.Now()
 	}
 	d.sending++
 	run := rand.Uint64()
@@ -249,7 +262,13 @@ func (d *demo) receive(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if longest > 0 {
+	if mode == late {
+		select {
+		case <-time.After(lateAnswer):
+		case <-r.Context().Done():
+			return
+		}
+	} else if longest > 0 {
 		time.Sleep(time.Duration(1+rand.IntN(longest)) * time.Millisecond)
 	}
 	var sent struct{ Timestamp time.Time }
@@ -260,6 +279,9 @@ func (d *demo) receive(w http.ResponseWriter, r *http.Request) {
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if r.PathValue("run") != d.prefix {
+		return // the next run began while this one waited
+	}
 	if !hmac.Equal([]byte(want.Get("webhook-signature")), []byte(r.Header.Get("webhook-signature"))) {
 		d.badSigns++
 		w.WriteHeader(http.StatusUnauthorized)
@@ -271,11 +293,12 @@ func (d *demo) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	d.first[key] = now.Sub(sent.Timestamp)
+	d.first[key] = arrival{now.Sub(sent.Timestamp), sent.Timestamp}
 	d.arrivals = append(d.arrivals, now)
 }
 
 // stats reports on customers first up to end, which default to all of them.
+// With early=5s, latency covers only events from the first 5 seconds.
 func (d *demo) stats(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	first, end := 0, d.setup.Customers
@@ -286,6 +309,7 @@ func (d *demo) stats(w http.ResponseWriter, r *http.Request) {
 	if v, err := strconv.Atoi(r.URL.Query().Get("end")); err == nil {
 		end = v
 	}
+	early, _ := time.ParseDuration(r.URL.Query().Get("early"))
 	failed := map[receipt]bool{}
 	if r.URL.Query().Has("failed") {
 		for e := 2 * first; e < 2*end; e++ {
@@ -316,12 +340,12 @@ func (d *demo) stats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var latencies []time.Duration
-	for key, latency := range d.first {
+	for key, a := range d.first {
 		if _, ok := d.confirmed[key.event]; !ok {
 			s.Unexpected++
 		}
-		if key.endpoint >= 2*first && key.endpoint < 2*end {
-			latencies = append(latencies, latency)
+		if key.endpoint >= 2*first && key.endpoint < 2*end && (early == 0 || a.sent.Sub(d.began) < early) {
+			latencies = append(latencies, a.latency)
 		}
 	}
 	slices.Sort(latencies)
