@@ -1,5 +1,6 @@
-// Package health decides when an endpoint counts as slow, is slowed down,
-// paused, tested and disabled. It is plain calculation, with no database or clock of its own.
+// Package health decides when an endpoint counts as slow, is held back, paused,
+// tested and disabled. It is plain calculation, with no database or clock of its
+// own.
 package health
 
 import "time"

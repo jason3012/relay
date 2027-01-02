@@ -55,6 +55,8 @@ flowchart LR
 
 **Limits apply before the queue.** Each endpoint may have only 10 deliveries queued or in progress. If a slow endpoint could fill the queue, every other endpoint would wait behind it.
 
+**Slow endpoints share one limit.** An endpoint that answers after seconds never fails, so it is never paused. Enough of them could hold every request the workers can have in progress. After one answer that takes a second, an endpoint counts as slow, and all slow endpoints together get only part of the workers. A request that runs for a second also moves to a separate set of slots, because nobody knows in advance that it will be slow. [ADR 0003](docs/adr/0003-slow-endpoints-share-one-cap.md) has the details.
+
 **Pausing protects both sides.** After 10 failures in a row an endpoint is paused, and its deliveries use up no attempts. Relay then tests it with one real delivery at a time. All of these rules are one function with no database or clock, in [`internal/health`](internal/health/health.go).
 
 **Addresses are checked while connecting.** Customers choose the URLs, so Relay must not be tricked into calling its own network. Checking the URL is not enough, because a name can point somewhere else a moment later. Relay checks the address it is about to connect to.
@@ -94,7 +96,10 @@ Creating an endpoint returns its signing secret, once. Requests are signed as [S
 - Nothing is deleted automatically. An abandoned endpoint keeps adding to the failed list.
 - Signing secrets are stored unencrypted, because Relay needs them to sign.
 - The scheduler looks at every endpoint each round, which suits thousands of endpoints, not millions.
-- Many slow endpoints together can still delay healthy ones. Each worker has 200 requests in progress at most, and one endpoint can hold 10 of them. So about 20 endpoints that stop answering at the same moment can fill one worker, until they are paused or autoscaling adds more. An endpoint that answers, but takes seconds, is never paused, so its effect lasts as long as its traffic does.
+- A sudden burst to slow endpoints that Relay has never seen can still delay healthy deliveries for a moment. Relay needs a second to notice a slow answer. In the measured burst to 100 such endpoints, 1% of healthy deliveries took longer than 1.2 seconds. If more slow requests start in that time than a worker has long slots for (200), healthy deliveries wait until some of them end, which takes up to 15 seconds.
+- One answer that takes a second is enough to be treated as slow, until 10 quick answers in a row. An endpoint that always answers just under a second counts as quick.
+- All slow endpoints together have at most `slowLimit` requests in progress (100 by default). With answers after 5 seconds, that is about 20 deliveries a second for all of them, and the rest wait in Postgres. Autoscaling doesn't react to that backlog. Raising `worker.minReplicas` raises the limit.
+- An endpoint that never answers also counts as slow. It shares that limit, so it can take longer to reach the 10 failures that pause it.
 
 ## Documents
 

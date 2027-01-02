@@ -74,8 +74,8 @@ type Limits struct {
 }
 
 // QueueDue marks due deliveries as queued, within limits, and returns their IDs.
-// The caller sends the messages afterwards, because a
-// message that arrived before this commit would look stale.
+// The caller sends the messages afterwards, because a message that arrived
+// before this commit would look stale.
 func (s *Store) QueueDue(ctx context.Context, limits Limits, timeout time.Duration) ([]int64, error) {
 	var ids []int64
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -278,8 +278,8 @@ func (s *Store) Finish(ctx context.Context, c Claim, r Result, rules Rules) (rec
 		return finish(ctx, s.pool, c, r, next, false)
 	}
 	if r.Outcome == Succeeded && r.Took < health.SlowAfter {
-		// Most attempts succeed quickly on a healthy endpoint, whose row then needs no
-		// change. Skipping its lock keeps busy endpoints fast.
+		// Most attempts succeed quickly on a healthy endpoint, whose row then needs
+		// no change. Skipping its lock keeps busy endpoints fast.
 		if done, err := finish(ctx, s.pool, c, r, next, true); done || err != nil {
 			return done, err
 		}

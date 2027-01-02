@@ -20,6 +20,8 @@ Bugs from building the core that were hard to find or easy to repeat.
 ## Isolation
 
 - **Per-endpoint limits protect the queue, not the workers.** Ten endpoints that never answered held 10 requests each, which was every slot two workers had. 5% of healthy deliveries then took over 10 seconds. Requests mostly wait, so each worker now has 200 slots instead of 50, and healthy deliveries barely notice. The measurement found this. No test had.
+- **Success can be the problem.** Endpoints that answered after 5 seconds were never paused, because they succeeded. With 100 of them, the typical healthy delivery took 41 seconds. They now share one limit.
+- **A limit acts only on what it can still stop.** The shared limit can't end requests that already run, and nobody knows a request is slow until it is. Each worker therefore has separate slots for long requests.
 
 ## Tests
 
@@ -36,6 +38,8 @@ Bugs from building the core that were hard to find or easy to repeat.
 - **Postgres plans by its last row count, which can be badly out of date.** That was the cause of those slow rounds (issue #15). Each round empties the tables. When Postgres happened to count them while empty, every plan looked equally cheap, and it read whole tables or the wrong index until it counted again, up to a minute later. Checking every 5 seconds (`autovacuum_naptime`) fixes it. `make measure` shows that, because every round now starts from this case. The rest comes from trials with uncommitted scripts: forbidding full reads, or planning every query anew, still gave a slow round, and after 100 earlier events two bursts with each setting ran at normal speed.
 - **Make chance happen on purpose.** Six ordinary rounds showed nothing. Forcing the count at a chosen moment showed the fault every time, and the measurement now does that before each round.
 - **A burst must outlast what it measures.** Once delivery got steadier, 40,000 events were finished before the eighth worker was needed, and the autoscaling measurement failed. It now sends 80,000.
+- **Start each round with fresh workers.** Requests left from the round before held slots, and one round with nothing slow had a median of 12.7 seconds. A rolling restart doesn't wait for the old pods to end, and SQS can still hand a message to a worker that was just killed.
+- **A test's starting conditions are part of its claim.** The first-moment test failed when every slow endpoint already had a backlog, because that exceeds what the design promises in a worker with 8 slots. The test now starts with one delivery for each, and says so. The measured burst covers the other case at the real size.
 - **Measure on a quiet computer.** A game running beside Docker once made a build that takes seconds hang for 45 minutes. Check `uptime` first.
 
 ## Cluster
